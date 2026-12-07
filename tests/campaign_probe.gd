@@ -1,0 +1,280 @@
+extends SceneTree
+
+## Campaign reachability probe.
+##
+## Drives a fresh village_sim with ordinary player actions (build, recruit,
+## assign, collect, research, deliver, upgrade) and reports how far the
+## Chronicle campaign gets, with the time each act opened and the exact
+## objectives left unmet where it stalls.
+##
+## Run:
+##   godot --headless --path . --script res://tests/campaign_probe.gd -- --no-save
+## Optional: -- --seconds=3600 to change the simulated budget.
+##
+## Observed (2026-12-07, Godot 4.7.2 headless, 1800s budget):
+## - Acts I-III complete with ordinary actions: Act II at 69s, Act III at
+##   401s, Act IV at 995s (23 of 44 quests).
+## - Act IV's scout and delivery objectives complete automatically; securing
+##   the ridge needs the separate frontier battle scene, so the probe stops
+##   there.
+## - This is a reachability probe with a greedy bot, not a balance or
+##   play-feel certification.
+
+const Sim = preload("res://scripts/game/village_sim.gd")
+const STEP := 0.05
+const DEFENDERS := 10
+
+var sim
+var seconds_budget := 3600.0
+var policy_wait := 0.0
+var policy_ticks := 0
+var act_time: Dictionary = {}
+var act_open: Dictionary = {}
+var actions: Dictionary = {}
+
+
+func _initialize() -> void:
+	for argument: String in OS.get_cmdline_user_args():
+		if argument.begins_with("--seconds="):
+			seconds_budget = float(argument.trim_prefix("--seconds="))
+	_run.call_deferred()
+
+
+func _run() -> void:
+	sim = Sim.new()
+	act_time[sim.chronicle.act] = 0.0
+	act_open[sim.chronicle.act] = sim.chronicle.act_name(sim.chronicle.act)
+	var elapsed := 0.0
+	while elapsed < seconds_budget and sim.chronicle.act <= sim.chronicle.act_count():
+		if policy_wait <= 0.0:
+			_policy()
+			policy_wait = 1.0
+		sim.tick(STEP)
+		elapsed += STEP
+		policy_wait -= STEP
+		var act: int = sim.chronicle.act
+		if not act_time.has(act):
+			act_time[act] = elapsed
+			act_open[act] = sim.chronicle.act_name(act)
+			print("ACT %d OPEN at t=%.0fs / %s" % [act, elapsed, act_open[act]])
+	print("REACHED_ACT=", sim.chronicle.act, " QUESTS_DONE=", sim.completed_quests.size(), " OF=", sim.quests.size(), " ELAPSED=%.0fs" % elapsed)
+	print("ACT_TIMES=", JSON.stringify(act_time))
+	print("ACTIONS=", JSON.stringify(actions))
+	for quest: Dictionary in sim.quests:
+		if int(quest["act"]) > sim.chronicle.act:
+			continue
+		if str(quest["id"]) in sim.completed_quests:
+			continue
+		for objective: Dictionary in quest["objectives"]:
+			var value: float = sim._objective_value(objective)
+			var target: float = sim._objective_target(objective)
+			if value < target:
+				print("UNMET act=%d quest=%s objective=%s value=%.1f target=%.1f%s" % [int(quest["act"]), str(quest["id"]), str(objective["id"]), value, target, _blocker(objective)])
+	quit()
+
+
+func _blocker(objective: Dictionary) -> String:
+	match str(objective["kind"]):
+		"build", "upgrade":
+			var type_name: String = str(objective.get("type", ""))
+			var best := "no tile scanned"
+			var found := false
+			for y: int in range(0, 16):
+				for x: int in range(0, 20):
+					var reason: String = sim.build_reason(type_name, x, y)
+					if reason == "":
+						return " [buildable now, not attempted]"
+					if not found or reason.length() < best.length():
+						best = reason
+						found = true
+			return " [build reason: %s]" % best
+		"recruit":
+			return " [recruit reason: %s]" % sim.recruit_reason(str(objective.get("type", "")))
+		"research":
+			return " [insight=%d]" % int(sim.living.insight)
+	return ""
+
+
+func _count(key: String) -> void:
+	actions[key] = int(actions.get(key, 0)) + 1
+
+
+func _policy() -> void:
+	policy_ticks += 1
+	sim.collect_all()
+	_repair()
+	_keep_defenders()
+	_assign_idle()
+	_research()
+	_follow_objectives()
+	_ensure_beds()
+	_grow_economy()
+
+
+func _ensure_beds() -> void:
+	if sim.recruit_reason("warrior").contains("beds"):
+		_build_one("cottage")
+
+
+func _grow_economy() -> void:
+	if policy_ticks % 10 != 0:
+		return
+	var producers: Dictionary = {}
+	for building: Dictionary in sim.buildings:
+		var type_name: String = str(building["type"])
+		if not sim.building_specs.has(type_name):
+			continue
+		if str(sim.building_specs[type_name].get("production", "")) != "":
+			producers[type_name] = int(producers.get(type_name, 0)) + 1
+	for type_name: String in sim.building_specs.keys():
+		if str(sim.building_specs[type_name].get("production", "")) == "":
+			continue
+		if int(producers.get(type_name, 0)) >= 2:
+			continue
+		if _build_one(type_name):
+			return
+
+
+func _repair() -> void:
+	for building: Dictionary in sim.buildings:
+		if float(building.get("hp", 1.0)) < float(building.get("max_hp", 1.0)) * 0.6:
+			if sim.repair(int(building["id"])):
+				_count("repair")
+
+
+func _keep_defenders() -> void:
+	var fighters := 0
+	for unit: Dictionary in sim.units:
+		if str(unit["type"]) in ["warrior", "archer", "longbowman", "halberdier", "pike", "pikewoman", "oathsworn"]:
+			fighters += 1
+	if fighters >= DEFENDERS:
+		return
+	for role: String in ["warrior", "archer"]:
+		if sim.recruit_reason(role).is_empty() and sim.recruit(role):
+			_count("recruit:" + role)
+			return
+
+
+func _assign_idle() -> void:
+	for unit: Dictionary in sim.units:
+		if int(unit.get("workplace", -1)) >= 0:
+			continue
+		if str(unit["type"]) in ["warrior", "archer"]:
+			continue
+		for building: Dictionary in sim.buildings:
+			if float(building.get("remaining", 0.0)) > 0.0:
+				continue
+			if sim.assign(int(unit["id"]), int(building["id"])):
+				_count("assign")
+				break
+
+
+func _research() -> void:
+	for id: String in sim.chronicle.nodes().keys():
+		if sim.chronicle.is_unlocked(id):
+			continue
+		if not sim.living.research_reason(sim, id).is_empty():
+			continue
+		if sim.living.research(sim, id):
+			_count("research")
+			return
+
+
+func _follow_objectives() -> void:
+	var act: int = sim.chronicle.act
+	var wanted_builds: Dictionary = {}
+	var wanted_recruits: Dictionary = {}
+	for quest: Dictionary in sim.quests:
+		if int(quest["act"]) != act or str(quest["id"]) in sim.completed_quests:
+			continue
+		for objective: Dictionary in quest["objectives"]:
+			if sim._objective_value(objective) >= sim._objective_target(objective):
+				continue
+			_handle_objective(objective, wanted_builds, wanted_recruits)
+	_build_needed(wanted_builds)
+	_recruit_needed(wanted_recruits)
+
+
+func _handle_objective(objective: Dictionary, wanted_builds: Dictionary, wanted_recruits: Dictionary) -> void:
+	match str(objective["kind"]):
+		"build", "upgrade":
+			var type_name: String = str(objective.get("type", ""))
+			if type_name == "":
+				return
+			var count := 0
+			for building: Dictionary in sim.buildings:
+				if str(building["type"]) == type_name and float(building.get("hp", 1.0)) > 0.0:
+					count += 1
+			var need: int = int(objective.get("count", 1)) if objective.has("count") else int(objective.get("level", 1))
+			if count < need:
+				wanted_builds[type_name] = maxi(int(wanted_builds.get(type_name, 0)), need - count)
+			elif str(objective["kind"]) == "upgrade":
+				for building: Dictionary in sim.buildings:
+					if str(building["type"]) == type_name and int(building.get("tier", 1)) < int(objective.get("level", 2)):
+						if sim.upgrade(int(building["id"])):
+							_count("upgrade")
+						return
+		"recruit":
+			var role: String = str(objective.get("type", ""))
+			var count := 0
+			for unit: Dictionary in sim.units:
+				if str(unit["type"]) == role:
+					count += 1
+			if count < int(objective.get("count", 1)):
+				wanted_recruits[role] = maxi(int(wanted_recruits.get(role, 0)), int(objective.get("count", 1)) - count)
+		"population":
+			var beds := 0
+			for building: Dictionary in sim.buildings:
+				if str(building["type"]) == "cottage" and float(building.get("hp", 1.0)) > 0.0:
+					beds += 2
+			if sim.units.size() < int(objective.get("count", 8)) or beds < int(objective.get("count", 8)):
+				wanted_builds["cottage"] = maxi(int(wanted_builds.get("cottage", 0)), 1)
+		"deliver_resources":
+			var resource: String = str(objective.get("resource", "wood"))
+			if sim.resources.get(resource, 0.0) >= float(objective.get("amount", 0)):
+				if sim.deliver(resource, int(objective.get("amount", 0))):
+					_count("deliver")
+		"scout_region":
+			var region: String = str(objective.get("region", ""))
+			if sim.territories.region_state(region) == "unseen" and sim.exploration.active.is_empty():
+				var crew: Array = []
+				for unit: Dictionary in sim.units:
+					if crew.size() < 2 and not sim.exploration.reserved(int(unit["id"])):
+						crew.append(int(unit["id"]))
+				if not crew.is_empty() and sim.exploration.begin(sim, region, crew):
+					_count("scout")
+		"secure_region":
+			pass  # secured through the separate frontier battle scene, not the sim loop
+		"defeat", "survive_raid", "preserve_gate", "defend_for_time":
+			pass  # handled by the live raid simulation
+
+
+func _build_needed(wanted: Dictionary) -> void:
+	var buildable: Array = sim.building_specs.keys()
+	for type_name: String in wanted.keys():
+		if not type_name in buildable:
+			continue
+		for i: int in int(wanted[type_name]):
+			if not _build_one(type_name):
+				break
+
+
+func _build_one(type_name: String) -> bool:
+	for y: int in range(0, 16):
+		for x: int in range(0, 20):
+			if sim.build_reason(type_name, x, y).is_empty():
+				if sim.build(type_name, x, y):
+					_count("build:" + type_name)
+					return true
+	return false
+
+
+func _recruit_needed(wanted: Dictionary) -> void:
+	for role: String in wanted.keys():
+		for i: int in int(wanted[role]):
+			if not sim.recruit_reason(role).is_empty():
+				break
+			if sim.recruit(role):
+				_count("recruit:" + role)
+			else:
+				break
