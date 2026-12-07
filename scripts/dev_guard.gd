@@ -17,3 +17,4 @@ func _ready() -> void:
 		var node := get_node_or_null("/root/" + name)
 		if node != null:
 			node.queue_free()
+	print("[DevGuard] freed editor-only autoloads in export build")
