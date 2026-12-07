@@ -160,7 +160,7 @@ func _run() -> void:
 	var waiting := worker(sealed, "fisherman", 8.5, 12.5)
 	sealed.assign(int(waiting["id"]), int(pond["id"]))
 	var home := Vector2(waiting["x"], waiting["y"])
-	check(sealed.work_position(waiting, pond) == Vector2(-1, -1), "no reachable stand means no work position")
+	check(sealed.work_position(waiting, pond).x < -9000, "no reachable stand means no work position")
 	pond["reserve"] = 5.0
 	var ever_worked: bool = false
 	for tick in 120:

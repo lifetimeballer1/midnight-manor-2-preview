@@ -75,7 +75,7 @@ func walked(from: Vector2, to: Vector2, now: float) -> void:
 	for index in samples:
 		var point: Vector2 = from.lerp(to, (index + 0.5) / samples)
 		var tile := Vector2i(floori(point.x), floori(point.y))
-		if tile.x < 0 or tile.x >= 20 or tile.y < 0 or tile.y >= 16:
+		if not chronicle.territories.can_unit_enter_tile(tile):
 			continue
 		var id: String = key(tile)
 		var cell: Dictionary = cells.get(id, {"wear": 0.0, "last": now, "stone": false})
@@ -180,7 +180,7 @@ func _complete_research(sim) -> void:
 
 func pave_reason(sim, tile: Vector2i) -> String:
 	if "road_masonry" not in discoveries: return "Research Road Masonry first."
-	if tile.x < 0 or tile.x >= 20 or tile.y < 0 or tile.y >= 16: return "Outside the village."
+	if not sim.territories.is_tile_buildable(tile): return "Outside the village."
 	var cell: Dictionary = cells.get(key(tile), {})
 	if cell.get("stone", false): return "Already paved."
 	if float(cell.get("wear", 0)) < 0.999: return "This trail needs more traffic before paving."
@@ -205,13 +205,14 @@ func state() -> Dictionary:
 	return {"cells": cells.duplicate(true), "insight": insight, "discoveries": discoveries.duplicate(), "active": active, "remaining": remaining}
 
 
-func valid(data: Variant) -> bool:
+func valid(data: Variant, saved_world = null) -> bool:
+	var world = saved_world if saved_world != null else chronicle.territories
 	if not data is Dictionary or not data.get("cells") is Dictionary or not data.get("discoveries") is Array:
 		return false
 	for field in ["insight", "remaining"]:
 		var value: Variant = data.get(field)
 		if not (value is int or value is float) or not is_finite(float(value)) or value < 0: return false
-	if data["insight"] > float(config["research"]["insight_cap"]) or data["cells"].size() > 320: return false
+	if data["insight"] > float(config["research"]["insight_cap"]) or data["cells"].size() > world.world_bounds.get_area(): return false
 	if not data.get("active") is String: return false
 	if data["active"] != "" and not config["research"]["nodes"].has(data["active"]): return false
 	var seen: Dictionary = {}
@@ -228,7 +229,7 @@ func valid(data: Variant) -> bool:
 		var parts: PackedStringArray = id.split(",")
 		if parts.size() != 2 or not parts[0].is_valid_int() or not parts[1].is_valid_int(): return false
 		var tile := Vector2i(int(parts[0]), int(parts[1]))
-		if key(tile) != id or tile.x < 0 or tile.x >= 20 or tile.y < 0 or tile.y >= 16: return false
+		if key(tile) != id or not world.can_unit_enter_tile(tile): return false
 		var cell: Variant = data["cells"][id]
 		if not cell is Dictionary or not cell.get("stone") is bool: return false
 		for field in ["wear", "last"]:

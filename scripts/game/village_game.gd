@@ -12,6 +12,20 @@ const NAVY := Color("152334")
 const GOLD := Color("d4b275")
 const PAPER := Color("f2e7cc")
 const TILE: float = 2.0
+const WorldView = preload("res://scripts/game/world_view_manager.gd")
+const FrontierMap = preload("res://scripts/game/frontier_map.gd")
+var world_view = WorldView.new()
+var frontier_map: Control
+var frontier_selected: String = "manor"
+var frontier_name: Label
+var frontier_details: Label
+var frontier_action: Button
+var frontier_develop: Button
+var frontier_claims: VBoxContainer
+var frontier_claim_label: Label
+var scout_status: Label
+var scout_recall: Button
+var expedition_mode: String = "battle"
 const MAP_ORIGIN := Vector3(-20, 0, -16)
 const ROAD_LIMIT: int = 320
 const EFFECT_LIMIT: int = 24
@@ -44,6 +58,11 @@ var building_layer := Node3D.new()
 var actor_layer := Node3D.new()
 var ghost_layer := Node3D.new()
 var selection_marker := MeshInstance3D.new()
+var wall_row_marker := MultiMeshInstance3D.new()
+var wall_row_preview: Dictionary = {}
+var wall_row_details: Label
+var wall_row_confirm_button: Button
+var wall_row_cancel_button: Button
 var models: Dictionary = {}
 var tint_cache: Dictionary = {}
 var player_paths: Dictionary = {}
@@ -75,7 +94,7 @@ var selected_unit: int = -1
 var build_type: String = ""
 var moving_id: int = -1
 var paving: bool = false
-var preview_tile := Vector2i(-1, -1)
+var preview_tile := Vector2i(9999, 9999)
 var ghost_signature: String = ""
 var view_revision: int = -1
 var tick_accumulator: float = 0.0
@@ -104,7 +123,7 @@ var pinch_active: bool = false
 var pinch_angle: float = 0.0
 var pinch_yaw: float = 0.0
 var touch_mode: bool = false
-var placement_anchor := Vector2i(-1, -1)
+var placement_anchor := Vector2i(9999, 9999)
 var placement_row: Array[Vector2i] = []
 var actor_accumulator: float = 0.0
 var detail_accumulator: float = 0.0
@@ -258,6 +277,11 @@ func _ready() -> void:
 	burst_pool.name = "CombatBursts"
 	add_child(burst_pool)
 	add_child(ghost_layer)
+	world_view.name = "WorldView"
+	world_view.render_origin = MAP_ORIGIN
+	world_view.tile_size = TILE
+	add_child(world_view)
+	world_view.sync(sim.territories, ["manor"])
 	add_child(details)
 	details.setup_warnings(self)
 	add_child(music)
@@ -366,15 +390,23 @@ func _toggle_shadows() -> void:
 	_apply_power_settings()
 
 
+var grid_bounds := Rect2i(0, 0, 0, 0)
+
+
 func _build_grid() -> void:
-	# 20x16 tile grid overlay, toggleable from Settings. One line mesh.
+	# Claimed-parcel grid overlay, toggleable from Settings. One line mesh.
+	# Rebuilt whenever the playable envelope changes (see _refresh_domain_meshes).
+	var bounds: Rect2i = sim.territories.current_playable_bounds() if sim != null and sim.get("territories") != null else Rect2i(0, 0, 20, 16)
+	grid_bounds = bounds
 	var st := SurfaceTool.new()
 	st.begin(Mesh.PRIMITIVE_LINES)
 	var col := Color(0.91, 0.86, 0.75, 0.22)
-	for gx in 21:
-		_add_grid_line(st, Vector2(gx, 0), Vector2(gx, 16), col)
-	for gz in 17:
-		_add_grid_line(st, Vector2(0, gz), Vector2(20, gz), col)
+	for claim: String in sim.territories.claims if sim != null and sim.get("territories") != null else ["manor"]:
+		var parcel: Rect2i = sim.territories.parcel_bounds(claim)
+		for gx in range(parcel.position.x, parcel.end.x + 1):
+			_add_grid_line(st, Vector2(gx, parcel.position.y), Vector2(gx, parcel.end.y), col)
+		for gz in range(parcel.position.y, parcel.end.y + 1):
+			_add_grid_line(st, Vector2(parcel.position.x, gz), Vector2(parcel.end.x, gz), col)
 	grid_layer.mesh = st.commit()
 	var material := StandardMaterial3D.new()
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -385,7 +417,8 @@ func _build_grid() -> void:
 	grid_layer.material_override = material
 	grid_layer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	grid_layer.visible = show_grid
-	add_child(grid_layer)
+	if not grid_layer.is_inside_tree():
+		add_child(grid_layer)
 
 
 func _add_grid_line(st: SurfaceTool, a: Vector2, b: Vector2, col: Color) -> void:
@@ -441,8 +474,19 @@ func _haunted_outskirts() -> void:
 
 
 func _ground() -> void:
+	for part: Node in ground_parts:
+		if is_instance_valid(part):
+			remove_child(part)
+			part.queue_free()
 	ground_parts.clear()
 	ground_parts.append(_box(Vector3(40, 0.32, 32), Vector3(0, -0.16, 0), Color("4d6038")))
+	if sim != null and sim.get("territories") != null:
+		for claim: String in sim.territories.claims:
+			if claim == "manor":
+				continue
+			var parcel: Rect2i = sim.territories.parcel_bounds(claim)
+			var centre := Vector2(parcel.position) + Vector2(parcel.size) * 0.5
+			ground_parts.append(_box(Vector3(parcel.size.x * TILE, 0.30, parcel.size.y * TILE), world_position(centre, -0.17), Color("54663d")))
 	var grass := Image.create(64, 64, false, Image.FORMAT_RGB8)
 	for y in 64:
 		for x in 64:
@@ -482,7 +526,8 @@ func _ground() -> void:
 		disc.rotation.y = patch_rng.randf_range(0.0, TAU)
 		add_child(disc)
 		ground_parts.append(disc)
-	_scenery()
+	if get_node_or_null("Scenery") == null:
+		_scenery()
 
 
 func _scenery() -> void:
@@ -1020,6 +1065,9 @@ func _update_light_pool() -> void:
 
 
 func _camera_update() -> void:
+	var bounds: Rect2i = sim.territories.current_playable_bounds()
+	target.x = clampf(target.x, MAP_ORIGIN.x + bounds.position.x * TILE, MAP_ORIGIN.x + bounds.end.x * TILE)
+	target.z = clampf(target.z, MAP_ORIGIN.z + bounds.position.y * TILE, MAP_ORIGIN.z + bounds.end.y * TILE)
 	var size: Vector2 = get_viewport().get_visible_rect().size
 	var ratio: float = size.x / maxf(size.y, 1)
 	camera.size = zoom * maxf(1, 0.95 / ratio)
@@ -1302,6 +1350,7 @@ func _update_actors(delta: float) -> void:
 		var group: Array = sim.enemies if enemy_group else sim.units
 		for u: Dictionary in group:
 			var id: int = int(u["id"])
+			if not enemy_group and sim.exploration.offsite(id): continue
 			present[id] = true
 			if not actors.has(id):
 				var asset: String = _enemy_asset(u) if enemy_group else "char_" + str(u["type"])
@@ -1408,6 +1457,13 @@ func _setup_marker() -> void:
 	selection_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(selection_marker)
 	selection_marker.visible = false
+	wall_row_marker.multimesh = MultiMesh.new()
+	wall_row_marker.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	wall_row_marker.multimesh.mesh = selection_marker.mesh
+	wall_row_marker.material_override = material
+	wall_row_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(wall_row_marker)
+	wall_row_marker.visible = false
 
 
 func tier_roof_color(family_hue: float, family_sat: float, tier: int) -> Color:
@@ -1424,8 +1480,10 @@ func tier_trim_color(family_hue: float, family_sat: float, tier: int) -> Color:
 
 
 func _update_marker() -> void:
+	wall_row_marker.visible = panel == "wall_row_upgrade" and not wall_row_preview.is_empty()
 	var b: Dictionary = sim.get_building(selected_building)
 	var u: Dictionary = sim.get_unit(selected_unit)
+	if not u.is_empty() and sim.exploration.offsite(selected_unit): u = {}
 	selection_marker.visible = not b.is_empty() or not u.is_empty()
 	if not b.is_empty():
 		selection_marker.position = world_position(sim.center(b), 0.035)
@@ -1663,11 +1721,19 @@ func _ui() -> void:
 	banner_panel.add_theme_stylebox_override("panel", ui.panel_box(true))
 	banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	banner_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	banner_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	banner_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	banner_row.add_theme_constant_override("separation", 8)
 	banner_panel.add_child(banner_row)
 	story_banner = ui.portrait_medallion("", banner_row, 38.0)
 	story_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	story_banner.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	story_banner.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	banner_label = Label.new()
 	banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	banner_label.clip_text = true
+	banner_label.max_lines_visible = 3
+	banner_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	banner_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	banner_label.add_theme_font_size_override("font_size", 13)
 	banner_label.add_theme_color_override("font_color", UI.PARCHMENT_INK)
@@ -1819,7 +1885,7 @@ func _refresh_progressive_ui() -> void:
 	if more_tech_button != null and is_instance_valid(more_tech_button):
 		more_tech_button.visible = _research_surface_ready()
 	if more_frontier_button != null and is_instance_valid(more_frontier_button):
-		more_frontier_button.visible = sim.chronicle.act >= 4
+		more_frontier_button.visible = started
 	if more_board_button != null and is_instance_valid(more_board_button):
 		more_board_button.visible = sim.chronicle.act >= 5
 	if more_doctrine_button != null and is_instance_valid(more_doctrine_button):
@@ -1905,9 +1971,15 @@ func _layout_ui() -> void:
 		var sheet_h: float = clampf(size.y * 0.45, minf(160.0, sheet_max), sheet_max)
 		sidebar.position = Vector2(safe, size.y - bar_h - safe - 8.0 - sheet_h)
 		sidebar.size = Vector2(size.x - safe * 2.0, sheet_h)
+		if panel == "frontier":
+			sidebar.position.y = maxf(left_dock.get_combined_minimum_size().y, resource_stack.get_combined_minimum_size().y) + safe + 8
+			sidebar.size.y = maxf(200, size.y - bar_h - safe - 8 - sidebar.position.y)
 	else:
 		sidebar.position = Vector2(safe, maxf(left_dock.get_combined_minimum_size().y, resource_stack.get_combined_minimum_size().y) + 30)
 		sidebar.size = Vector2(size.x - 32 if narrow else 310.0, maxf(130, size.y - sidebar.position.y - bottom.size.y - 28))
+		if panel == "frontier" and not narrow:
+			sidebar.size = Vector2(minf(620, size.x - safe * 2), size.y - bar_h - safe * 2 - 8)
+			sidebar.position = Vector2((size.x - sidebar.size.x) * 0.5, safe)
 	more_sheet.position = sidebar.position
 	more_sheet.size = sidebar.size
 	# Compact resource pills on phones: values only, bars stay on desktop.
@@ -1920,7 +1992,14 @@ func _layout_ui() -> void:
 	# The story banner sits above the command bar and below the HUD cluster, so
 	# it never covers a control the player needs mid-raid.
 	var banner_w: float = minf(size.x - safe * 2.0, 420.0)
-	banner_panel.size = Vector2(banner_w, banner_panel.get_combined_minimum_size().y)
+	var banner_h: float = 72.0 if small else 66.0
+	banner_panel.custom_minimum_size = Vector2.ZERO
+	banner_panel.size = Vector2(banner_w, banner_h)
+	banner_row.custom_minimum_size = Vector2(maxf(0.0, banner_w - 20.0), 0.0)
+	story_banner.custom_minimum_size = Vector2(38.0, 38.0)
+	banner_label.custom_minimum_size = Vector2(maxf(120.0, banner_w - 78.0), 0.0)
+	banner_label.max_lines_visible = 3 if small else 2
+	banner_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
 	banner_panel.position = Vector2((size.x - banner_w) * 0.5, maxf(8.0, bar_h + safe * 2.0 + 120.0))
 	welcome.size = Vector2(minf(480, size.x - 36), 0)
 	welcome.position = Vector2((size.x - welcome.size.x) / 2, maxf(110, size.y * 0.28))
@@ -1930,6 +2009,15 @@ func _layout_ui() -> void:
 
 
 func _clear_sidebar() -> void:
+	frontier_map = null
+	frontier_name = null
+	frontier_details = null
+	frontier_action = null
+	frontier_develop = null
+	frontier_claims = null
+	frontier_claim_label = null
+	scout_status = null
+	scout_recall = null
 	hire_buttons.clear()
 	build_cards.clear()
 	research_sheet_buttons.clear()
@@ -1946,6 +2034,7 @@ func _clear_sidebar() -> void:
 
 func _open_panel(which: String) -> void:
 	if panel == "pause" and which != "pause": paused = false
+	if which != "wall_row_upgrade": wall_row_preview.clear()
 	panel = which
 	more_sheet.hide()
 	_paint_more()
@@ -1984,6 +2073,13 @@ func _open_panel(which: String) -> void:
 			_build_doctrines()
 		"building":
 			_build_inspector()
+		"wall_row_upgrade":
+			ui.heading("UPGRADE WALL ROW", side_content)
+			ui.rule(side_content)
+			wall_row_details = ui.body("%d matching walls / Level %d to %d\nTotal / %s\n\nOnly connected walls of the same type and level are included. Every highlighted wall upgrades together, or none do." % [wall_row_preview["ids"].size(), wall_row_preview["tier"], int(wall_row_preview["tier"]) + 1, _cost_text(wall_row_preview["cost"])], side_content)
+			ui.body("Village paused while you decide.", side_content, 12)
+			wall_row_confirm_button = ui.gold_button("Confirm Row Upgrade", _confirm_wall_row_upgrade, side_content, 44.0)
+			wall_row_cancel_button = ui.command_button("Cancel", _open_panel.bind("building"), side_content, 44.0)
 		"research":
 			_open_panel("tech")
 		"workers":
@@ -2010,6 +2106,7 @@ func _open_panel(which: String) -> void:
 		"raid_report":
 			_build_raid_report()
 	_layout_ui()
+	_update_marker()
 
 
 func _raid_stars(score: int) -> String:
@@ -2278,65 +2375,151 @@ func _select_tech_branch(branch: String) -> void:
 # --- Frontier / campaign table ----------------------------------------------
 
 func _build_frontier() -> void:
-	var chronicle = sim.chronicle
 	ui.heading("THE FRONTIER", side_content)
 	ui.rule(side_content)
-	ui.body("Regions move UNSEEN > SCOUTED > CONTESTED > SECURED > DEVELOPED. Developed regions pay for the manor.", side_content)
-	for region_id: String in chronicle.region_order():
-		var data: Dictionary = chronicle.region_data(region_id)
-		if data.is_empty():
-			continue
-		var row := ui.inset_row(side_content)
-		var column := VBoxContainer.new()
-		column.add_theme_constant_override("separation", 2)
-		row.add_child(column)
-		var head := HBoxContainer.new()
-		head.add_theme_constant_override("separation", 6)
-		column.add_child(head)
-		ui.crest(chronicle.region_state(region_id).substr(0, 3).to_upper(), head, "gold" if chronicle.region_state(region_id) == "developed" else "iron", 11)
-		var title := Label.new()
-		title.text = str(data.get("name", region_id))
-		title.add_theme_font_size_override("font_size", 15)
-		title.add_theme_color_override("font_color", UI.BRASS)
-		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		head.add_child(title)
-		var benefit := Label.new()
-		benefit.text = str(data.get("benefit", ""))
-		benefit.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		benefit.add_theme_font_size_override("font_size", 12)
-		benefit.add_theme_color_override("font_color", UI.PAPER)
-		column.add_child(benefit)
-		if chronicle.region_state(region_id) == "developed":
-			var gained := Label.new()
-			gained.text = str(data.get("developsTo", ""))
-			gained.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-			gained.add_theme_font_size_override("font_size", 12)
-			gained.add_theme_color_override("font_color", UI.POSITIVE)
-			column.add_child(gained)
-			ui.command_button("Patrol Region", _prepare_expedition.bind(region_id), column)
-			continue
-		var states: Array = chronicle.region_states()
-		var next: String = str(states[mini(chronicle.region_index(region_id) + 1, states.size() - 1)])
-		var action := ui.command_button("Prepare Expedition" if next != "developed" else "Patrol Region", _prepare_expedition.bind(region_id), column, 44.0)
-		action.disabled = not chronicle.region_reason(region_id, next).is_empty()
-		action.tooltip_text = chronicle.region_reason(region_id, next)
-		action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		if chronicle.region_state(region_id) == "secured":
-			ui.command_button("Develop / 120 Wood + 40 Stone", _advance_region.bind(region_id, "developed"), column)
-	ui.heading("FACTIONS", side_content)
-	for entry: Dictionary in sim.world_specs.get("enemyFactions", []):
-		var known: bool = sim.wave >= int(entry.get("minWave", 1))
-		var frow := HBoxContainer.new()
-		frow.add_theme_constant_override("separation", 6)
-		side_content.add_child(frow)
-		ui.crest(str(entry.get("id", "").substr(0, 2).to_upper()), frow, "danger" if known else "iron", 11)
-		var flabel := Label.new()
-		flabel.text = "%s / wave %d - %s" % [str(entry.get("name", "")), int(entry.get("minWave", 1)), str(entry.get("lore", ""))]
-		flabel.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		flabel.add_theme_font_size_override("font_size", 12)
-		flabel.add_theme_color_override("font_color", UI.PAPER if known else UI.EDGE)
-		flabel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		frow.add_child(flabel)
+	ui.body("Drag empty chart to pan. Zoom for detail.", side_content, 12)
+	scout_status = ui.body("", side_content, 12)
+	scout_recall = ui.command_button("Recall Scouting Party", _recall_scouts, side_content, 44.0)
+	var controls := HBoxContainer.new()
+	controls.add_theme_constant_override("separation", 8)
+	side_content.add_child(controls)
+	frontier_map = FrontierMap.new()
+	frontier_map.setup(sim, ui, frontier_selected)
+	ui.command_button("-", frontier_map.zoom_by.bind(1.0 / 1.3), controls, 44.0)
+	ui.command_button("Fit", frontier_map.fit, controls, 44.0)
+	ui.command_button("+", frontier_map.zoom_by.bind(1.3), controls, 44.0)
+	for button: Button in controls.get_children(): button.custom_minimum_size.x = 44.0
+	side_content.add_child(frontier_map)
+	frontier_map.region_selected.connect(_select_frontier_region)
+	ui.body("M Manor / ? Unseen / S Scouted\n! Contested / + Secured / D Developed\nWhite dot: active expedition", side_content, 11)
+	frontier_name = ui.heading("", side_content)
+	frontier_details = ui.body("", side_content, 12)
+	frontier_action = ui.gold_button("Prepare Expedition", _prepare_selected_frontier, side_content, 44.0)
+	frontier_develop = ui.command_button("Develop / 120 Wood + 40 Stone", _develop_selected_frontier, side_content, 44.0)
+	ui.heading("EXPANSION", side_content)
+	frontier_claim_label = ui.body("", side_content, 12)
+	frontier_claims = VBoxContainer.new()
+	frontier_claims.add_theme_constant_override("separation", 6)
+	side_content.add_child(frontier_claims)
+	_refresh_frontier_map()
+
+
+func _select_frontier_region(id: String) -> void:
+	frontier_selected = id
+	_refresh_frontier_map()
+	_reveal_frontier_selection.call_deferred()
+
+
+func _reveal_frontier_selection() -> void:
+	if panel != "frontier" or not is_instance_valid(frontier_map): return
+	var scroll: ScrollContainer = side_content.get_parent()
+	scroll.ensure_control_visible(frontier_action if frontier_action.visible else frontier_details)
+
+
+func _prepare_selected_frontier() -> void:
+	if not frontier_action.disabled: _prepare_expedition(frontier_selected)
+
+
+func _develop_selected_frontier() -> void:
+	if not frontier_develop.disabled: _advance_region(frontier_selected, "developed")
+
+
+func _refresh_frontier_map() -> void:
+	if panel != "frontier" or not is_instance_valid(frontier_map): return
+	frontier_map.refresh(sim)
+	var party: Dictionary = sim.exploration.active
+	scout_status.visible = not party.is_empty()
+	scout_recall.visible = not party.is_empty()
+	if not party.is_empty():
+		scout_status.text = "Scouting party / %s / %d villagers" % [str(party["phase"]).replace("_", " ").capitalize(), party["crew"].size()]
+		if party["phase"] in ["travel", "return_travel"]: scout_status.text += " / %ds left" % ceili(float(party["remaining"]))
+		scout_recall.disabled = party["phase"] in ["return_travel", "returning"]
+		scout_recall.tooltip_text = "Used provisions are not refunded."
+	frontier_action.visible = frontier_selected != "manor"
+	_refresh_frontier_claims()
+	if frontier_selected == "manor":
+		frontier_develop.hide()
+		frontier_name.text = "The Manor"
+		frontier_details.text = "%d claimed tiles / original 20 x 16 heartland.\nNearby expansion and physical outposts come in later phases." % sim.territories.buildable_tile_count()
+		return
+	var state: String = sim.territories.region_state(frontier_selected)
+	var data: Dictionary = sim.territories.region_data(frontier_selected)
+	frontier_name.text = "Uncharted Land" if state == "unseen" else str(data["name"])
+	frontier_details.text = "Scout to reveal its biome, faction and resource potential." if state == "unseen" else "%s / %s\nFaction: %s\nPotential: %s\n%s" % [str(data["biome"]).capitalize(), state.capitalize(), str(data["faction"]).capitalize(), str(data["benefit"]), "Manor-held / patrols available" if state in ["secured", "developed"] else "Hostile presence / not yet Manor-held"]
+	if state == "developed":
+		var produce := PackedStringArray()
+		for resource: String in sim.territories.definitions.get("outpost_yield", {}).get(frontier_selected, {}):
+			produce.append("+%d %s/60s" % [int(sim.territories.definitions["outpost_yield"][frontier_selected][resource]), str(resource).capitalize()])
+		frontier_details.text += "\nOutpost: %s." % " + ".join(produce) if not produce.is_empty() else "\nOutpost held."
+		frontier_details.text += "\nSupply: %s." % sim.supply_state(frontier_selected)
+	if state in ["scouted", "contested", "secured", "developed"]:
+		frontier_details.text += "\nThreat: %d / patrols clear it." % int(sim.threat.get(frontier_selected, 0.0))
+	if sim.frontier.active.get("region", "") == frontier_selected: frontier_details.text += "\nAn expedition is active here."
+	var reason: String = ""
+	if sim.chronicle.act < 4: reason = "Expeditions open in Act IV / Beyond the Lanterns."
+	elif sim.raid_active or sim.raid_warning: reason = "Expeditions wait until the alarm passes."
+	elif not sim.frontier.active.is_empty(): reason = "An expedition is already active."
+	elif not sim.exploration.active.is_empty(): reason = "The scouting party must return first."
+	frontier_action.text = "Prepare Scouting Party" if state == "unseen" else "Prepare Expedition" if state not in ["secured", "developed"] else "Patrol Region"
+	frontier_action.disabled = not reason.is_empty()
+	frontier_action.tooltip_text = reason
+	if not reason.is_empty(): frontier_details.text += "\n" + reason
+	frontier_develop.visible = state == "secured"
+	frontier_develop.disabled = not reason.is_empty() or not sim.chronicle.effect("aura:region-development") or not sim._affordable({"wood": 120, "stone": 40})
+	frontier_develop.tooltip_text = "Research Regional Outposts and supply 120 Wood + 40 Stone." if frontier_develop.disabled else "Apply the existing region-development command."
+
+
+func _refresh_frontier_claims() -> void:
+	if not is_instance_valid(frontier_claims):
+		return
+	for child: Node in frontier_claims.get_children():
+		frontier_claims.remove_child(child)
+		child.queue_free()
+	var available: Array[String] = sim.territories.claimable_parcels()
+	var cost: Dictionary = sim.territories.claim_cost()
+	frontier_claim_label.text = "%d claimed tiles / %d parcels border the Manor.\nClaim: %d Wood + %d Gold each." % [sim.territories.buildable_tile_count(), available.size(), int(cost.get("wood", 0)), int(cost.get("gold", 0))]
+	for id: String in available.slice(0, 6):
+		var linked: String = sim.territories.parcel_region(id)
+		var why: String = sim.claim_reason(id)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		frontier_claims.add_child(row)
+		var info := Label.new()
+		info.text = "%s / via %s" % [id, str(sim.chronicle.region_data(linked).get("name", linked))]
+		info.add_theme_font_size_override("font_size", 12)
+		info.add_theme_color_override("font_color", UI.PAPER)
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		row.add_child(info)
+		var claim_button := ui.command_button("Claim", _claim_parcel.bind(id), row, 44.0)
+		claim_button.disabled = not why.is_empty()
+		claim_button.tooltip_text = why if not why.is_empty() else "Claim %s for the Manor" % id
+	if available.size() > 6:
+		ui.body("+ %d more border parcels / zoom the chart." % (available.size() - 6), frontier_claims, 11)
+
+
+func _claim_parcel(id: String) -> void:
+	if sim.claim_parcel(id):
+		_play_sfx("confirm")
+		_refresh_domain_meshes()
+		_camera_update()
+		_show_combat_banner("NEW LAND CLAIMED", true)
+	else:
+		_play_sfx("deny")
+	_refresh_hud()
+
+
+# Rebuild claimed-land presentation after the territory envelope changes.
+# Simulation state is untouched; only grid/ground/camera follow the new bounds.
+func _refresh_domain_meshes() -> void:
+	_ground()
+	_build_grid()
+	_update_roads()
+
+
+func _recall_scouts() -> void:
+	sim.exploration.cancel(sim)
+	_refresh_hud()
 
 
 func _advance_region(region_id: String, target: String) -> void:
@@ -2681,6 +2864,8 @@ func _refresh_actions() -> void:
 		row_upgrade_button.disabled = row_ids.size() <= 1 or not row_reason.is_empty()
 		row_upgrade_button.text = "Upgrade Row ×%d" % row_ids.size() if row_ids.size() > 1 else "Upgrade Row"
 		row_upgrade_button.tooltip_text = row_reason if not row_reason.is_empty() else "Upgrade this connected wall row together"
+		if row_ids.size() > 1 and row_reason.is_empty():
+			row_upgrade_button.tooltip_text += " / " + _cost_text(_cost_times(sim.building_cost(str(b["type"]), int(b["tier"]) + 1), row_ids.size()))
 	repair_button.visible = not b.is_empty()
 	repair_button.disabled = b.is_empty() or float(b["hp"]) >= float(b["max_hp"]) or float(b["remaining"]) > 0
 	repair_button.tooltip_text = "Repair spends 15 HP per Wood" if not b.is_empty() else "Select a building"
@@ -2695,6 +2880,8 @@ func _close_panel() -> void:
 	if panel == "pause":
 		paused = false
 	panel = ""
+	wall_row_preview.clear()
+	_update_marker()
 	sidebar.hide()
 
 
@@ -2758,26 +2945,32 @@ func _mentor_advice() -> String:
 
 func _prepare_expedition(region: String) -> void:
 	expedition_region = region
+	expedition_mode = "scout" if sim.territories.region_state(region) == "unseen" else "battle"
 	expedition_crew.clear()
-	for unit: Dictionary in sim.units:
-		if unit["hp"] > 0.0 and sim.troop_specs[unit["type"]]["role"] == "combat" and expedition_crew.size() < 8:
+	var candidates: Array = sim.units.duplicate()
+	if expedition_mode == "scout": candidates.sort_custom(func(a: Dictionary, b: Dictionary): return int(a["type"] != "scout") < int(b["type"] != "scout"))
+	for unit: Dictionary in candidates:
+		var eligible: bool = sim.exploration.eligible(sim, unit) if expedition_mode == "scout" else unit["hp"] > 0.0 and sim.troop_specs[unit["type"]]["role"] == "combat" and not sim.unit_reserved(int(unit["id"]))
+		if eligible and expedition_crew.size() < (4 if expedition_mode == "scout" else 8):
 			expedition_crew.append(int(unit["id"]))
 	_open_panel("expedition")
 
 
 func _build_expedition() -> void:
-	ui.heading(str(sim.chronicle.region_data(expedition_region).get("name", "Expedition")), side_content)
-	ui.body("Choose up to eight defenders. Costs 20 Food and 10 Gold. Your village pauses while you are away; fallen defenders return recovering.", side_content)
+	ui.heading("Uncharted Expedition" if sim.territories.region_state(expedition_region) == "unseen" else str(sim.chronicle.region_data(expedition_region).get("name", "Expedition")), side_content)
+	ui.body("Choose up to four Wayfinders, Woodwards, Rangers or escorts. Costs 15 Food + 5 Gold. They muster at a gate or border and walk out; the Manor keeps running. Used provisions are not refunded." if expedition_mode == "scout" else "Choose up to eight defenders. Costs 20 Food and 10 Gold. Your village pauses while you are away; fallen defenders return recovering.", side_content)
 	for unit: Dictionary in sim.units:
-		if unit["hp"] <= 0.0 or sim.troop_specs[unit["type"]]["role"] != "combat": continue
+		if expedition_mode == "scout":
+			if not sim.exploration.eligible(sim, unit): continue
+		elif unit["hp"] <= 0.0 or sim.troop_specs[unit["type"]]["role"] != "combat" or sim.unit_reserved(int(unit["id"])): continue
 		var choice := CheckButton.new()
 		choice.text = "%s Lv%d / %.0f HP" % [str(unit["type"]).capitalize(), unit["level"], unit["hp"]]
 		choice.custom_minimum_size.y = 44.0
 		choice.button_pressed = int(unit["id"]) in expedition_crew
 		choice.toggled.connect(_choose_crew.bind(int(unit["id"])))
 		side_content.add_child(choice)
-	expedition_launch = ui.gold_button("Enter Battle Map", _start_expedition, side_content)
-	expedition_feedback = ui.body(sim.frontier.reason(sim, expedition_region, expedition_crew), side_content, 12)
+	expedition_launch = ui.gold_button("Send Scouting Party" if expedition_mode == "scout" else "Enter Battle Map", _start_expedition, side_content)
+	expedition_feedback = ui.body("", side_content, 12)
 	_refresh_progression_panels()
 
 
@@ -2789,6 +2982,12 @@ func _choose_crew(chosen: bool, id: int) -> void:
 
 
 func _start_expedition() -> void:
+	if expedition_mode == "scout":
+		if sim.exploration.begin(sim, expedition_region, expedition_crew):
+			_close_panel()
+			_play_sfx("confirm")
+		_refresh_hud()
+		return
 	if sim.frontier.begin(sim, expedition_region, expedition_crew):
 		_close_panel()
 		_show_frontier_battle()
@@ -2860,7 +3059,7 @@ func _cancel_new_game() -> void:
 
 func _confirm_new_game() -> void:
 	var fresh = Sim.new()
-	if save_blocked or not sim.frontier.active.is_empty() or (not no_save and (not sim.save_game(save_path + ".previous") or not fresh.save_game(save_path))):
+	if save_blocked or not sim.frontier.active.is_empty() or not sim.exploration.active.is_empty() or (not no_save and (not sim.save_game(save_path + ".previous") or not fresh.save_game(save_path))):
 		_cancel_new_game()
 		sim.notice = "New Game cancelled. The current village and last save are unchanged."
 		_refresh_hud()
@@ -2910,8 +3109,8 @@ func _choose_build(type_name: String) -> void:
 	paving = false
 	selected_building = -1
 	selected_unit = -1
-	preview_tile = Vector2i(-1, -1)
-	placement_anchor = Vector2i(-1, -1)
+	preview_tile = Vector2i(9999, 9999)
+	placement_anchor = Vector2i(9999, 9999)
 	placement_row.clear()
 	more_sheet.hide()
 	_close_panel()
@@ -2932,8 +3131,8 @@ func _toggle_pave() -> void:
 	moving_id = -1
 	selected_building = -1
 	selected_unit = -1
-	preview_tile = Vector2i(-1, -1)
-	placement_anchor = Vector2i(-1, -1)
+	preview_tile = Vector2i(9999, 9999)
+	placement_anchor = Vector2i(9999, 9999)
 	placement_row.clear()
 	more_sheet.hide()
 	_close_panel()
@@ -2953,7 +3152,7 @@ func _is_wall_row_mode() -> bool:
 
 func _wall_row_tiles(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
 	var out: Array[Vector2i] = []
-	if a.x < 0 or b.x < 0:
+	if a.x > 9000 or b.x > 9000:
 		return out
 	var dx: int = b.x - a.x
 	var dy: int = b.y - a.y
@@ -2979,13 +3178,13 @@ func _placement_tiles() -> Array[Vector2i]:
 	if _is_wall_row_mode() and not placement_row.is_empty():
 		return placement_row
 	var out: Array[Vector2i] = []
-	if preview_tile.x >= 0:
+	if preview_tile.x < 9000:
 		out.append(preview_tile)
 	return out
 
 
 func _placement_reason() -> String:
-	if preview_tile.x < 0:
+	if preview_tile.x > 9000:
 		return "%s a tile on the map" % _input_verb()
 	if paving:
 		return sim.living.pave_reason(sim, preview_tile)
@@ -3020,7 +3219,7 @@ func _preview() -> void:
 			detail = _cost_text(_cost_times(sim.building_cost(build_type), row_count))
 		else:
 			detail = _cost_text(sim.building_cost(build_type))
-	var coord: String = "tile %d, %d" % [preview_tile.x, preview_tile.y] if preview_tile.x >= 0 else "choose a tile"
+	var coord: String = "tile %d, %d" % [preview_tile.x, preview_tile.y] if preview_tile.x < 9000 else "choose a tile"
 	placement_label.text = "%s  /  %s\n%s" % [headline, coord, reason if not reason.is_empty() else detail]
 	var signature: String = "%s/%s/%s/%s" % ["pave" if paving else build_type, str(tiles), preview_tile, reason]
 	if signature == ghost_signature:
@@ -3029,7 +3228,7 @@ func _preview() -> void:
 	for child in ghost_layer.get_children():
 		ghost_layer.remove_child(child)
 		child.queue_free()
-	if preview_tile.x < 0:
+	if preview_tile.x > 9000:
 		return
 	if _is_wall_row_mode() and row_count > 1:
 		for tile: Vector2i in tiles:
@@ -3055,8 +3254,8 @@ func _confirm_placement() -> void:
 		success = sim.build(build_type, preview_tile.x, preview_tile.y)
 	if success:
 		if build_type in ["wall", "stonewall", "gate"] and moving_id < 0:
-			preview_tile = Vector2i(-1, -1)
-			placement_anchor = Vector2i(-1, -1)
+			preview_tile = Vector2i(9999, 9999)
+			placement_anchor = Vector2i(9999, 9999)
 			placement_row.clear()
 			ghost_signature = ""
 			confirm_button.disabled = true
@@ -3073,8 +3272,8 @@ func _cancel_placement() -> void:
 	build_type = ""
 	paving = false
 	moving_id = -1
-	preview_tile = Vector2i(-1, -1)
-	placement_anchor = Vector2i(-1, -1)
+	preview_tile = Vector2i(9999, 9999)
+	placement_anchor = Vector2i(9999, 9999)
 	placement_row.clear()
 	ghost_signature = ""
 	confirm_button.text = "Confirm Build"
@@ -3144,8 +3343,39 @@ func _upgrade_selected() -> void:
 
 
 func _upgrade_wall_row() -> void:
-	if sim.upgrade_wall_row(selected_building):
+	var reason: String = sim.upgrade_wall_row_reason(selected_building)
+	if not reason.is_empty():
+		sim.notice = reason
+		_play_sfx("deny")
+		_refresh_hud()
+		return
+	var b: Dictionary = sim.get_building(selected_building)
+	var ids: Array[int] = sim.wall_row(selected_building)
+	wall_row_preview = {"id": selected_building, "ids": ids, "tier": int(b["tier"]), "cost": _cost_times(sim.building_cost(str(b["type"]), int(b["tier"]) + 1), ids.size())}
+	wall_row_marker.multimesh.instance_count = ids.size()
+	for index: int in ids.size():
+		wall_row_marker.multimesh.set_instance_transform(index, Transform3D(Basis.IDENTITY, world_position(sim.center(sim.get_building(ids[index])), 0.035)))
+	_open_panel("wall_row_upgrade")
+	wall_row_cancel_button.grab_focus()
+
+
+func _confirm_wall_row_upgrade() -> void:
+	if panel != "wall_row_upgrade" or wall_row_preview.is_empty():
+		return
+	var id: int = int(wall_row_preview["id"])
+	var ids: Array[int] = sim.wall_row(id)
+	var b: Dictionary = sim.get_building(id)
+	# Never substitute a shorter row or a different price for the shown preview.
+	var unchanged: bool = ids == wall_row_preview["ids"] and int(b.get("tier", -1)) == int(wall_row_preview["tier"])
+	if unchanged:
+		unchanged = _cost_times(sim.building_cost(str(b["type"]), int(b["tier"]) + 1), ids.size()) == wall_row_preview["cost"]
+	if unchanged and sim.upgrade_wall_row(id):
+		_play_sfx("upgrade")
 		_rebuild_buildings()
+	else:
+		if not unchanged: sim.notice = "Wall row changed. Preview the row again before upgrading."
+		_play_sfx("deny")
+	_open_panel("building")
 	_refresh_hud()
 
 
@@ -3325,6 +3555,7 @@ func _orbit_right() -> void:
 
 
 func _refresh_hud() -> void:
+	_refresh_frontier_map()
 	_pump_banner()
 	if build_cards.has("stone_quarry") and is_instance_valid(build_cards["stone_quarry"]):
 		build_cards["stone_quarry"].disabled = "stoneworking" not in sim.living.discoveries
@@ -3479,7 +3710,7 @@ func _refresh_research() -> void:
 
 func _refresh_progression_panels() -> void:
 	if panel == "expedition" and is_instance_valid(expedition_launch):
-		var reason: String = sim.frontier.reason(sim, expedition_region, expedition_crew)
+		var reason: String = sim.exploration.reason(sim, expedition_region, expedition_crew) if expedition_mode == "scout" else sim.frontier.reason(sim, expedition_region, expedition_crew)
 		expedition_launch.disabled = not reason.is_empty()
 		expedition_feedback.text = reason
 	if panel == "board":
@@ -3674,7 +3905,7 @@ func _play_sfx(kind: String) -> void:
 func _poof(tile: Vector2i, color: Color) -> void:
 	# Juice for raise/upgrade/repair: a dust box that swells and clears.
 	# Capped with the other transient effects; decoration only.
-	if effect_nodes.size() + burst_pool.active_count() >= EFFECT_LIMIT or tile.x < 0:
+	if effect_nodes.size() + burst_pool.active_count() >= EFFECT_LIMIT or tile.x > 9000:
 		return
 	var puff: MeshInstance3D = _box(Vector3(TILE * 0.9, 0.5, TILE * 0.9), world_position(Vector2(tile) + Vector2.ONE * 0.5, 0.35), color)
 	puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -3688,6 +3919,65 @@ func _poof(tile: Vector2i, color: Color) -> void:
 	tween.tween_property(puff, "scale", Vector3(1.7, 2.2, 1.7), 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
 	tween.tween_property(material, "albedo_color:a", 0.0, 0.45)
 	tween.chain().tween_callback(puff.queue_free)
+
+
+var supply_cart: Node3D
+var supply_cart_t: float = 0.0
+var supply_cart_dir: float = 1.0
+
+
+# One representative supply cart rolls between the Hall and the home border
+# toward the nearest connected outpost while the village runs. Single capped
+# node, no AI, no save footprint; hidden whenever no line is connected.
+func _update_supply_cart(delta: float) -> void:
+	var nearest: String = ""
+	var best: float = INF
+	var home := Vector2(sim.territories.manor_origin) + Vector2(sim.territories.starter_bounds.get_center())
+	for region: String in sim.territories.regions:
+		if sim.supply_state(region) != "CONNECTED":
+			continue
+		var gap: float = home.distance_squared_to(Vector2(sim.territories.region_data(region)["world_position"]))
+		if gap < best:
+			best = gap
+			nearest = region
+	if not started or sim.paused or nearest.is_empty():
+		if is_instance_valid(supply_cart):
+			supply_cart.hide()
+		return
+	if not is_instance_valid(supply_cart):
+		supply_cart = Node3D.new()
+		_box(Vector3(1.3, 0.5, 0.8), Vector3.ZERO, Color("5a4630"), supply_cart)
+		_box(Vector3(0.9, 0.4, 0.6), Vector3(0, 0.45, 0), Color("8a764f"), supply_cart)
+		actor_layer.add_child(supply_cart)
+	supply_cart.show()
+	var hall: Dictionary = sim._hall()
+	if hall.is_empty():
+		supply_cart.hide()
+		return
+	var from: Vector3 = world_position(sim.center(hall), 0.25)
+	var outward := Vector2(sim.territories.region_data(nearest)["world_position"]) - home
+	if outward.length() < 0.01:
+		supply_cart.hide()
+		return
+	var bounds: Rect2i = sim.territories.current_playable_bounds()
+	var edge := Vector2(sim.center(hall))
+	for step: int in 64:
+		var probe: Vector2 = edge + outward.normalized() * 0.5
+		if not sim.territories.can_unit_enter_tile(Vector2i(floori(probe.x), floori(probe.y))):
+			break
+		edge = probe
+	var to: Vector3 = world_position(edge, 0.25)
+	supply_cart_t += supply_cart_dir * delta / maxf(1.0, from.distance_to(to) / 3.0)
+	if supply_cart_t >= 1.0:
+		supply_cart_t = 1.0
+		supply_cart_dir = -1.0
+	elif supply_cart_t <= 0.0:
+		supply_cart_t = 0.0
+		supply_cart_dir = 1.0
+	supply_cart.position = from.lerp(to, supply_cart_t)
+	var face: Vector3 = (to - from) * supply_cart_dir
+	if face.length_squared() > 0.0001:
+		supply_cart.rotation.y = atan2(face.x, face.z)
 
 
 func _consume_events() -> void:
@@ -3812,7 +4102,7 @@ func _process(delta: float) -> void:
 		sim.paused = true
 		return
 	_update_weather(delta)
-	sim.paused = not started or paused or (not focused and capture_path.is_empty())
+	sim.paused = not started or paused or panel == "wall_row_upgrade" or (not focused and capture_path.is_empty())
 	_pause_effects(sim.paused)
 	# The sky runs itself: an 8-minute cycle (long night, short day) with
 	# dawn/dusk blends. No in-game control changes it any more.
@@ -3890,6 +4180,7 @@ func _process(delta: float) -> void:
 		details.update(self, detail_accumulator)
 		detail_accumulator = 0.0
 	_consume_events()
+	_update_supply_cart(delta)
 	ui_accumulator += delta
 	if ui_accumulator >= 0.25:
 		ui_accumulator = 0
@@ -3943,6 +4234,7 @@ func _map_click(screen: Vector2) -> void:
 		var nearest: int = -1
 		var distance: float = 30.0 if _is_small() else 18.0
 		for unit: Dictionary in sim.units:
+			if sim.exploration.offsite(int(unit["id"])): continue
 			var body: Vector2 = camera.unproject_position(world_position(sim.position_of(unit), 0.8))
 			var gap: float = body.distance_to(screen)
 			if gap < distance:
@@ -3951,7 +4243,7 @@ func _map_click(screen: Vector2) -> void:
 		if nearest >= 0:
 			_select_unit(nearest)
 			return
-	if tile.x < 0 or tile.x >= 20 or tile.y < 0 or tile.y >= 16:
+	if not sim.territories.can_unit_enter_tile(tile):
 		return
 	if _placement_active():
 		preview_tile = tile
@@ -3964,6 +4256,7 @@ func _map_click(screen: Vector2) -> void:
 	var chosen_distance: float = INF
 	var radius: float = _selection_radius()
 	for u: Dictionary in sim.units:
+		if sim.exploration.offsite(int(u["id"])): continue
 		var p: Vector2 = camera.unproject_position(world_position(sim.position_of(u), 0.8))
 		var distance: float = p.distance_to(screen)
 		if distance < radius and distance < chosen_distance:
@@ -4077,8 +4370,6 @@ func _pinch_update() -> void:
 	if pinch_has_mid:
 		var movement: Vector2 = pick_ground(pinch_mid) - pick_ground(mid)
 		target += Vector3(movement.x * TILE, 0, movement.y * TILE)
-		target.x = clampf(target.x, -20, 20)
-		target.z = clampf(target.z, -16, 16)
 	pinch_mid = mid
 	pinch_has_mid = true
 	_camera_update()
@@ -4101,7 +4392,7 @@ func _drag_map(pointer: Vector2) -> void:
 		var tile := Vector2i(floori(point.x), floori(point.y))
 		preview_tile = tile
 		if _is_wall_row_mode():
-			if placement_anchor.x < 0:
+			if placement_anchor.x > 9000:
 				var start_point: Vector2 = pick_ground(press_point)
 				placement_anchor = Vector2i(floori(start_point.x), floori(start_point.y))
 			placement_row = _wall_row_tiles(placement_anchor, tile)
@@ -4112,8 +4403,6 @@ func _drag_map(pointer: Vector2) -> void:
 		left_dragged = true
 		var movement: Vector2 = pick_ground(last_pointer) - pick_ground(pointer)
 		target += Vector3(movement.x * TILE, 0, movement.y * TILE)
-		target.x = clampf(target.x, -20, 20)
-		target.z = clampf(target.z, -16, 16)
 		_camera_update()
 	last_pointer = pointer
 

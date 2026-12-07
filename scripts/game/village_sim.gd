@@ -8,12 +8,16 @@ const Living = preload("res://scripts/game/living_village.gd")
 const Needs = preload("res://scripts/game/village_needs.gd")
 const Frontier = preload("res://scripts/game/frontier_combat.gd")
 const HomeRaid = preload("res://scripts/game/home_raid.gd")
+const Exploration = preload("res://scripts/game/exploration.gd")
+var exploration = Exploration.new()
 var living = Living.new()
 var needs = Needs.new()
 var frontier = Frontier.new()
 var home_raid = HomeRaid.new()
 var chronicle = Chronicle.new()
+var territories = chronicle.territories
 var navigation_revision: int = 0
+var territory_revision: int = 0
 const ROLES: Array[String] = ["builder", "warrior", "archer", "farmer", "lumberjack", "miner", "fisherman", "shepherd"]
 const XP_LEVELS: Array[int] = [0, 100, 220, 380, 580, 830, 1150, 1500, 2100, 2400, 2600]
 const DIRECTIONS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
@@ -27,6 +31,8 @@ var units: Array[Dictionary] = []
 var enemies: Array[Dictionary] = []
 var resources: Dictionary = {}
 var pending_rewards: Dictionary = {}
+var outpost_paid: Dictionary = {}
+var threat: Dictionary = {}
 var gathered: Dictionary = {}
 var completed_quests: Array[String] = []
 var events: Array[Dictionary] = []
@@ -173,6 +179,7 @@ func _add_unit(role: String) -> void:
 
 
 func _invalidate() -> void:
+	territory_revision = territories.revision
 	paths.clear()
 	route_cache.clear()
 	stand_cache.clear()
@@ -284,7 +291,7 @@ func build_reason(type_name: String, x: int, y: int, ignore_id: int = -1) -> Str
 		if not gate.is_empty():
 			return gate
 	var size: int = int(spec["size"])
-	if x < 0 or y < 0 or x + size > 20 or y + size > 16:
+	if not territories.can_unit_enter_point(float(x), float(y)) or not territories.can_build_at_tile(Vector2i(x, y), size):
 		return "Outside the village."
 	var bounds := Rect2i(x, y, size, size)
 	for b in buildings:
@@ -384,7 +391,7 @@ func build_row(type_name: String, tiles: Array[Vector2i]) -> bool:
 
 func _wall_match(x: int, y: int, type_name: String, tier: int) -> int:
 	for b: Dictionary in buildings:
-		if int(b["x"]) == x and int(b["y"]) == y and str(b["type"]) == type_name and int(b["tier"]) == tier and float(b["hp"]) > 0:
+		if int(b["x"]) == x and int(b["y"]) == y and str(b["type"]) == type_name and int(b["tier"]) == tier:
 			return int(b["id"])
 	return -1
 
@@ -401,7 +408,7 @@ func wall_row(id: int) -> Array[int]:
 	var vertical: Array[int] = [id]
 	for direction in [-1, 1]:
 		var cursor: int = x + direction
-		while cursor >= 0 and cursor < 20:
+		while _inside(Vector2i(cursor, y)):
 			var found: int = _wall_match(cursor, y, type_name, tier)
 			if found < 0:
 				break
@@ -410,7 +417,7 @@ func wall_row(id: int) -> Array[int]:
 			cursor += direction
 	for direction in [-1, 1]:
 		var cursor: int = y + direction
-		while cursor >= 0 and cursor < 16:
+		while _inside(Vector2i(x, cursor)):
 			var found: int = _wall_match(x, cursor, type_name, tier)
 			if found < 0:
 				break
@@ -623,6 +630,7 @@ func recruit_reason(role: String) -> String:
 	if not troop_specs.has(role):
 		return "Unknown role."
 	var gate: String = unlock_reason(role)
+	if role == "scout" and chronicle.act >= int(exploration.config["min_act"]): gate = ""
 	if not gate.is_empty():
 		return gate
 	if units.size() >= beds():
@@ -650,7 +658,7 @@ func recruit(role: String) -> bool:
 
 func assign(unit_id: int, building_id: int) -> bool:
 	var u: Dictionary = get_unit(unit_id)
-	if u.is_empty():
+	if u.is_empty() or unit_reserved(unit_id):
 		return false
 	if building_id < 0:
 		u["workplace"] = -1
@@ -695,7 +703,7 @@ func assign(unit_id: int, building_id: int) -> bool:
 func _auto_assign() -> void:
 	var previous_notice: String = notice
 	for u in units:
-		if int(u["workplace"]) >= 0 or not u["order"].is_empty() or u["hold"]:
+		if unit_reserved(int(u["id"])) or int(u["workplace"]) >= 0 or not u["order"].is_empty() or u["hold"]:
 			continue
 		for b in buildings:
 			if str(building_specs[b["type"]].get("workplace", "")) == str(u["type"]) and assign(int(u["id"]), int(b["id"])):
@@ -705,7 +713,7 @@ func _auto_assign() -> void:
 
 func order_unit(id: int, x: float, y: float, hold_position: bool = false) -> bool:
 	var u: Dictionary = get_unit(id)
-	if u.is_empty() or not is_finite(x) or not is_finite(y) or x < 0 or x >= 20 or y < 0 or y >= 16:
+	if u.is_empty() or unit_reserved(id) or not territories.can_unit_enter_point(x, y):
 		return false
 	var goal := Vector2i(floori(x), floori(y))
 	if not hold_position and _blocked(goal, false):
@@ -719,7 +727,7 @@ func order_unit(id: int, x: float, y: float, hold_position: bool = false) -> boo
 
 func train(id: int) -> bool:
 	var u: Dictionary = get_unit(id)
-	if u.is_empty() or int(u["level"]) >= int(troop_specs[u["type"]]["maxLevel"]):
+	if u.is_empty() or unit_reserved(id) or int(u["level"]) >= int(troop_specs[u["type"]]["maxLevel"]):
 		return false
 	var cost: Dictionary = troop_specs[u["type"]]["levelCost"].duplicate()
 	# Education: the school makes further training cheaper.
@@ -793,11 +801,99 @@ func develop_region(region: String) -> bool:
 		notice = "Development requires 120 Wood and 40 Stone."
 		return false
 	chronicle.set_region(region, "developed")
+	outpost_paid[region] = int(elapsed / 60.0)
+	return true
+
+
+# Supply lines connect developed outposts to the Manor through the road
+# network: CONNECTED with researched masonry and 5+ paved roads, STRAINED
+# below that, CUT OFF during alarms. Yield multiplier 1.0 / 0.5 / 0.0.
+func supply_state(region: String) -> String:
+	if territories.region_state(region) != "developed":
+		return "CUT OFF"
+	if raid_active or raid_warning:
+		return "CUT OFF"
+	var paved: int = 0
+	for cell: Dictionary in living.cells.values():
+		if cell.get("stone", false):
+			paved += 1
+	if "road_masonry" not in living.discoveries or paved < 5:
+		return "STRAINED"
+	return "CONNECTED"
+
+
+# Developed regions pay a bounded trickle per active game minute through the
+# normal reward queue (storage caps apply). Paid cycles persist, so reloads
+# never replay them and paused/expedition time earns nothing.
+func _outpost_tick() -> void:
+	var cycle: int = int(elapsed / 60.0)
+	var yields: Dictionary = territories.definitions.get("outpost_yield", {})
+	for region: String in territories.regions:
+		if territories.region_state(region) != "developed":
+			continue
+		var due: int = cycle - int(outpost_paid.get(region, cycle))
+		if due <= 0:
+			continue
+		var factor: float = {"CONNECTED": 1.0, "STRAINED": 0.5, "CUT OFF": 0.0}.get(supply_state(region), 0.0)
+		if float(threat.get(region, 0.0)) >= 70.0:
+			factor *= 0.5
+		var pay: Dictionary = {}
+		for resource: String in yields.get(region, {}):
+			pay[resource] = float(yields[region][resource]) * due * factor
+		if not pay.is_empty():
+			_reward(pay)
+		outpost_paid[region] = cycle
+
+
+# Frontier pressure grows on held land over active game time. Patrol victories
+# (and new conquests) clear it; at 70+ it harasses supply lines and halves
+# outpost yield until cleared. Data-only: no actors, no per-frame cost.
+func _threat_tick(dt: float) -> void:
+	for region: String in territories.regions:
+		if territories.region_state(region) not in ["secured", "developed"]:
+			continue
+		threat[region] = minf(100.0, float(threat.get(region, 0.0)) + dt * 2.0 / 60.0)
+
+
+func claim_reason(id: String) -> String:
+	if territories.parcel_bounds(id) == Rect2i():
+		return "Unknown parcel."
+	if territories.is_claimed(id):
+		return "Already claimed."
+	if not territories.is_adjacent_to_claims(id):
+		return "Must border claimed land."
+	var linked: String = territories.parcel_region(id)
+	if territories.region_state(linked) not in ["secured", "developed"]:
+		return "Secure %s first." % str(chronicle.region_data(linked).get("name", linked))
+	if chronicle.act < territories.claim_min_act():
+		return "Claiming opens in Act IV."
+	if raid_active or raid_warning:
+		return "Hold the Manor until the alarm passes."
+	if not frontier.active.is_empty() or not exploration.active.is_empty():
+		return "Finish the away party first."
+	var cost: Dictionary = territories.claim_cost()
+	if not _affordable(cost):
+		return "Claiming requires %d Wood and %d Gold." % [int(cost.get("wood", 0)), int(cost.get("gold", 0))]
+	return ""
+
+
+func claim_parcel(id: String) -> bool:
+	notice = claim_reason(id)
+	if not notice.is_empty():
+		return false
+	if not _spend(territories.claim_cost()):
+		return false
+	if not territories.add_claim(id):
+		notice = "Claim failed / border changed."
+		return false
+	_invalidate()
+	revision += 1
+	notice = "Claimed / %s borders the Manor." % id
 	return true
 
 
 func _inside(tile: Vector2i) -> bool:
-	return tile.x >= 0 and tile.x < 20 and tile.y >= 0 and tile.y < 16
+	return territories.can_unit_enter_tile(tile)
 
 
 func _blocked(tile: Vector2i, enemy: bool) -> bool:
@@ -846,12 +942,14 @@ func route(start: Vector2i, goal: Vector2i, enemy: bool = false) -> Array[Vector
 # same objective reuse one search instead of each solving it per tick.
 # The returned array is shared and MUST NOT be mutated by callers.
 func _cached_route(start: Vector2i, goal: Vector2i, enemy: bool = false) -> Array:
+	_sync_territories()
 	var weights: int = 0 if enemy else living.navigation_revision
 	var key: String = "%d,%d|%d,%d|%d|%d|%d" % [start.x, start.y, goal.x, goal.y, path_revision, weights, int(enemy)]
 	if route_cache.has(key):
 		return route_cache[key]
-	if route_cache.size() > 128:
-		route_cache.clear()
+	if route_cache.size() > 160:
+		for old: String in route_cache.keys().slice(0, 32):
+			route_cache.erase(old)
 	var found: Array[Vector2i] = route(start, goal, enemy)
 	route_cache[key] = found
 	return found
@@ -905,7 +1003,7 @@ func job_target(b: Dictionary) -> Vector2:
 
 func stand_tile(b: Dictionary, slot: int) -> Vector2:
 	var candidates := stand_candidates(b)
-	return candidates[posmod(slot, candidates.size())] if not candidates.is_empty() else Vector2(-1, -1)
+	return candidates[posmod(slot, candidates.size())] if not candidates.is_empty() else Vector2(-9999, -9999)
 
 
 func _declared_stands(b: Dictionary, except_slot: int) -> Array[Vector2]:
@@ -959,7 +1057,7 @@ func _declared(b: Dictionary, slot: int, excluded: Array[Vector2]) -> Vector2:
 		var point: Vector2 = candidates[(slot + offset) % candidates.size()]
 		if not excluded.has(point):
 			return point
-	return Vector2(-1, -1)
+	return Vector2(-9999, -9999)
 
 
 func _held_stand(u: Dictionary) -> Vector2:
@@ -978,7 +1076,7 @@ func _resolve_stand(u: Dictionary, b: Dictionary, excluded: Array[Vector2]) -> V
 	if point.x >= 0 and _walkable(start, point):
 		_remember_stand(u, point)
 		return point
-	var best := Vector2(-1, -1)
+	var best := Vector2(-9999, -9999)
 	var best_distance: float = INF
 	for edge in edge_candidates(b):
 		if excluded.has(edge) or not _walkable(start, edge):
@@ -994,7 +1092,7 @@ func _resolve_stand(u: Dictionary, b: Dictionary, excluded: Array[Vector2]) -> V
 func work_position(u: Dictionary, b: Dictionary) -> Vector2:
 	# Reserved crew stand first, then any other reachable safe edge, then wait.
 	if b.is_empty():
-		return Vector2(-1, -1)
+		return Vector2(-9999, -9999)
 	var start := tile_of(u)
 	var crew: String = ""
 	for other: Dictionary in units:
@@ -1017,7 +1115,7 @@ func work_position(u: Dictionary, b: Dictionary) -> Vector2:
 		if other_held.x < 0 or not _walkable(tile_of(other), other_held):
 			other_held = stand_tile(b, other_slot)
 			if not _walkable(tile_of(other), other_held):
-				other_held = Vector2(-1, -1)
+				other_held = Vector2(-9999, -9999)
 		if other_held.x >= 0:
 			taken.append(other_held)
 	var held: Vector2 = _held_stand(u)
@@ -1049,9 +1147,10 @@ func _clear_facing(u: Dictionary) -> void:
 
 
 func _edge_goal(u: Dictionary, b: Dictionary, enemy: bool = false) -> Vector2:
+	_sync_territories()
 	var candidates: Array[Vector2] = edge_candidates(b, enemy)
 	var start := Vector2i(floori(float(u["x"])), floori(float(u["y"])))
-	var best := Vector2(-1, -1)
+	var best := Vector2(-9999, -9999)
 	var best_distance: float = INF
 	for point: Vector2 in candidates:
 		var distance: float = position_of(u).distance_squared_to(point)
@@ -1064,7 +1163,7 @@ func _edge_goal(u: Dictionary, b: Dictionary, enemy: bool = false) -> Vector2:
 	for point: Vector2 in candidates:
 		if not _cached_route(start, Vector2i(floori(point.x), floori(point.y)), enemy).is_empty():
 			return point
-	return Vector2(-1, -1)
+	return Vector2(-9999, -9999)
 
 
 # Memoized edge goals: same result as _edge_goal, recomputed only when the
@@ -1090,6 +1189,7 @@ func _cached_edge_goal(u: Dictionary, b: Dictionary, enemy: bool = false) -> Vec
 # Reachability without a wasted pathfind: _walk's own paths cache already
 # proves a goal reachable for this revision, so only probe route() on miss.
 func _path_reachable(u: Dictionary, target: Vector2, enemy: bool) -> bool:
+	_sync_territories()
 	var goal := Vector2i(floori(target.x), floori(target.y))
 	var cached: Dictionary = paths.get(int(u["id"]), {})
 	if not cached.is_empty() and cached.get("goal") == goal and cached.get("revision") == path_revision:
@@ -1101,7 +1201,10 @@ func _path_reachable(u: Dictionary, target: Vector2, enemy: bool) -> bool:
 
 
 func _walk(u: Dictionary, target: Vector2, dt: float, enemy: bool = false) -> bool:
-	if target.x < 0:
+	_sync_territories()
+	if not is_finite(target.x) or not is_finite(target.y):
+		return false
+	if not enemy and not territories.can_unit_enter_point(target.x, target.y):
 		return false
 	var id: int = int(u["id"])
 	var start := Vector2i(floori(float(u["x"])), floori(float(u["y"])))
@@ -1138,10 +1241,14 @@ func _hall() -> Dictionary:
 
 
 func tick(dt: float) -> void:
+	_sync_territories()
 	if paused or not frontier.active.is_empty() or not is_finite(dt) or dt <= 0 or dt > 1:
 		return
 	tick_count += 1
 	elapsed += dt
+	_outpost_tick()
+	_threat_tick(dt)
+	exploration.tick(self, dt)
 	needs.tick(self, dt)
 	_gate_tick()
 	job_timer += dt
@@ -1175,6 +1282,7 @@ func tick(dt: float) -> void:
 		for recipe: Dictionary in spec.get("refine", []):
 			_refine(recipe, dt)
 	for u in units:
+		if exploration.reserved(int(u["id"])): continue
 		u["cooldown"] = maxf(0, float(u["cooldown"]) - dt)
 		if not raid_active and not raid_warning and u["hp"] > 0 and u["hp"] < u["max_hp"]:
 			# Village Medicine / Field Medicine: recovery between horns.
@@ -1301,6 +1409,7 @@ func _refine(recipe: Dictionary, dt: float) -> void:
 
 
 func _unit_tick(u: Dictionary, dt: float) -> void:
+	if exploration.reserved(int(u["id"])): return
 	if u["hp"] <= 0:
 		u["phase"] = "death"
 		return
@@ -1344,7 +1453,7 @@ func _unit_tick(u: Dictionary, dt: float) -> void:
 		_clear_facing(u)
 		return
 	var stand: Vector2 = work_position(u, workplace)
-	if stand.x < 0:
+	if stand.x < -9000:
 		_clear_facing(u)
 		return
 	_face_job(u, workplace)
@@ -1427,14 +1536,14 @@ func _flee_point(u: Dictionary, enemy: Dictionary, release: float) -> Vector2:
 			var steps: int = maxi(absi(x - here_tile.x), absi(y - here_tile.y))
 			options.append([away - steps * 0.35, point])
 	if options.is_empty():
-		return Vector2(-1, -1)
+		return Vector2(-9999, -9999)
 	options.sort_custom(func(a: Array, b: Array) -> bool: return float(a[0]) > float(b[0]))
 	for option: Array in options:
 		var point: Vector2 = option[1]
 		if _cached_route(here_tile, Vector2i(floori(point.x), floori(point.y)), false).is_empty():
 			continue
 		return point
-	return Vector2(-1, -1)
+	return Vector2(-9999, -9999)
 
 
 func _close_kite(u: Dictionary) -> void:
@@ -1451,18 +1560,18 @@ func _archer_space(u: Dictionary, enemy: Dictionary) -> Vector2:
 	if bool(u.get("kite", false)):
 		if gap >= release:
 			_close_kite(u)
-			return Vector2(-1, -1)
+			return Vector2(-9999, -9999)
 	elif gap > KITE_TRIGGER:
-		return Vector2(-1, -1)
+		return Vector2(-9999, -9999)
 	else:
 		u["kite"] = true
 	var goal := Vector2(float(u.get("rx", -1.0)), float(u.get("ry", -1.0)))
 	if goal.x >= 0 and u["think"] > 0 and _walkable(here_tile, goal):
 		return goal
 	var point: Vector2 = _flee_point(u, enemy, release)
-	if point.x < 0:
+	if point.x < -9000:
 		_close_kite(u)
-		return Vector2(-1, -1)
+		return Vector2(-9999, -9999)
 	u["rx"] = point.x
 	u["ry"] = point.y
 	u["think"] = KITE_THINK
@@ -1586,13 +1695,14 @@ func _spawn_raid() -> void:
 	var roles: Array = faction.get("roles", ["raider"])
 	var count: int = mini(int(world_specs["homeRaids"].get("maxCount", 8)), wave + 1)
 	var base: float = 70.0 + mini(wave, 30) * 10.0
+	var edge: Rect2i = territories.current_playable_bounds()
 	for index in count:
 		var side: int = index % 4 if count >= 4 else (wave - 1) % 4
-		var point := Vector2(0.5, 3.5 + index * 1.1)
+		var point := Vector2(edge.position.x + 0.5, edge.position.y + 3.5 + index * 1.1)
 		match side:
-			1: point = Vector2(19.5, 4.5 + index)
-			2: point = Vector2(5.5 + index, 0.5)
-			3: point = Vector2(6.5 + index, 15.5)
+			1: point = Vector2(edge.end.x - 0.5, edge.position.y + 4.5 + index)
+			2: point = Vector2(edge.position.x + 5.5 + index, edge.position.y + 0.5)
+			3: point = Vector2(edge.position.x + 6.5 + index, edge.end.y - 0.5)
 		# Hostiles stay "raider" in the save schema; the role drives their stats.
 		var role: String = str(roles[index % roles.size()])
 		var stats: Dictionary = _role_stats(role)
@@ -1673,7 +1783,7 @@ func _raid_tick(dt: float) -> void:
 		var reach: float = float(_role_stats(str(enemy.get("role", "raider"))).get("range", 1.1))
 		var opponent: Dictionary = {}
 		for u in units:
-			if u["hp"] > 0 and troop_specs[u["type"]]["role"] == "combat" and position_of(enemy).distance_to(position_of(u)) < reach:
+			if not exploration.offsite(int(u["id"])) and u["hp"] > 0 and troop_specs[u["type"]]["role"] == "combat" and position_of(enemy).distance_to(position_of(u)) < reach:
 				opponent = u
 				break
 		if not opponent.is_empty():
@@ -1695,10 +1805,10 @@ func _raid_tick(dt: float) -> void:
 		if bool(enemy.get("raids_resources", false)):
 			var site: Dictionary = home_raid.loot_target(self, position_of(enemy))
 			if not site.is_empty(): objective = site
-		var goal := Vector2(-1, -1)
+		var goal := Vector2(-9999, -9999)
 		if not objective.is_empty() and objective["hp"] > 0.0:
 			goal = _cached_edge_goal(enemy, objective, true)
-		if goal.x < 0.0:
+		if goal.x < -9000.0:
 			# Hall edge unreachable (walled off): fall back to the nearest
 			# building. The reachability probes already ran inside _edge_goal
 			# via the shared cache, so this costs no extra search.
@@ -1944,9 +2054,9 @@ func _objective_value(objective: Dictionary) -> float:
 		"complete_expedition": return float(int(raid_stats["expeditions"]))
 		"secure_region", "scout_region":
 			var region_id: String = str(objective.get("region", ""))
-			var wanted: int = 2 if str(objective["kind"]) == "scout_region" else 3
+			var wanted: int = 1 if str(objective["kind"]) == "scout_region" else 3
 			var states: Array = chronicle.region_states()
-			return float(states.find(chronicle.region_state(region_id)) + 1) if chronicle.region_index(region_id) >= wanted else 0.0
+			return 1.0 if states.find(chronicle.region_state(region_id)) >= wanted else 0.0
 		"construct_great_work":
 			var gw: String = str(objective.get("id", objective.get("type", "")))
 			return float(_buildings_of([str(chronicle.great_work_data(gw).get("building", gw))]))
@@ -1997,13 +2107,15 @@ func export_state() -> Dictionary:
 	if raid_active and home_raid.active.is_empty(): home_raid.begin(self)
 	# Strip transient memoization keys: Vector2i/Vector2 serialize as JSON
 	# strings and would come back as Strings on load.
-	for group in [units, enemies]:
+	var saved_units: Array = units.duplicate(true)
+	var saved_enemies: Array = enemies.duplicate(true)
+	for group in [saved_units, saved_enemies]:
 		for u in (group as Array):
 			for transient in ["edge_goal", "edge_tile", "edge_rev", "edge_bid"]:
 				(u as Dictionary).erase(transient)
-	return {"version": 4, "living": living.state(), "chronicle": chronicle.state(), "needs": needs.state(), "frontier": frontier.state(), "home_raid": home_raid.state(),
-		"buildings": buildings.duplicate(true), "units": units.duplicate(true), "enemies": enemies.duplicate(true),
-		"resources": resources.duplicate(true), "pending_rewards": pending_rewards.duplicate(true), "gathered": gathered.duplicate(true),
+	return {"version": 5, "territories": territories.state(), "exploration": exploration.state(), "living": living.state(), "chronicle": chronicle.state(), "needs": needs.state(), "frontier": frontier.state(), "home_raid": home_raid.state(),
+		"buildings": buildings.duplicate(true), "units": saved_units, "enemies": saved_enemies,
+		"resources": resources.duplicate(true), "pending_rewards": pending_rewards.duplicate(true), "gathered": gathered.duplicate(true), "outpost_paid": outpost_paid.duplicate(), "threat": threat.duplicate(),
 		"completed_quests": completed_quests.duplicate(), "quest_progress": quest_progress.duplicate(true),
 		"optional_won": optional_won.duplicate(), "raid_stats": raid_stats.duplicate(true),
 		"elapsed": elapsed, "xp": xp, "wave": wave, "next_raid_at": next_raid_at,
@@ -2011,6 +2123,28 @@ func export_state() -> Dictionary:
 
 
 func _migrate(state: Dictionary) -> Dictionary:
+	var migrated: Dictionary = _migrate_v4(state)
+	if int(migrated["version"]) >= 5:
+		if migrated.has("exploration") and migrated.has("outpost_paid") and migrated.has("threat"): return migrated
+		migrated = migrated.duplicate(true)
+		if not migrated.has("exploration"): migrated["exploration"] = Exploration.new().state()
+		if not migrated.has("outpost_paid"): migrated["outpost_paid"] = {}
+		if not migrated.has("threat"): migrated["threat"] = {}
+		return migrated
+	migrated = migrated.duplicate(true)
+	var world = Chronicle.Territory.new()
+	for id: String in world.regions:
+		world.regions[id] = migrated["chronicle"]["regions"].get(id, "unseen")
+	migrated["version"] = 5
+	migrated["territories"] = world.state()
+	migrated["chronicle"]["regions"] = world.regions.duplicate()
+	migrated["exploration"] = Exploration.new().state()
+	migrated["outpost_paid"] = {}
+	migrated["threat"] = {}
+	return migrated
+
+
+func _migrate_v4(state: Dictionary) -> Dictionary:
 	# v1 and v2 saves stay valid. New progression sections get safe defaults and
 	# the act is derived from the quests the player already finished.
 	var version: int = int(state.get("version", 1))
@@ -2074,6 +2208,14 @@ func _number(value: Variant) -> bool:
 	return (value is int or value is float) and is_finite(float(value)) and float(value) >= 0
 
 
+func _coordinate(value: Variant) -> bool:
+	return (value is int or value is float) and is_finite(float(value))
+
+
+func _sync_territories() -> void:
+	if territory_revision != territories.revision: _invalidate()
+
+
 func restore_state(state: Dictionary) -> bool:
 	if not _validate_state(state):
 		return false
@@ -2087,6 +2229,8 @@ func restore_state(state: Dictionary) -> bool:
 	for resource in world_specs["storageBase"]:
 		resources[resource] = resources.get(resource, 0)
 	pending_rewards = data["pending_rewards"].duplicate(true)
+	outpost_paid = data.get("outpost_paid", {}).duplicate()
+	threat = data.get("threat", {}).duplicate()
 	gathered = data["gathered"].duplicate(true)
 	completed_quests.assign(data["completed_quests"])
 	quest_progress = data.get("quest_progress", {}).duplicate(true)
@@ -2104,8 +2248,13 @@ func restore_state(state: Dictionary) -> bool:
 	birth_timer = float(data["birth_timer"])
 	living.restore(data.get("living", Living.new().state()))
 	chronicle.restore(data["chronicle"])
+	territories.restore(data["territories"])
 	needs.restore(data["needs"])
 	frontier.restore(data["frontier"])
+	exploration.restore(data["exploration"])
+	for region: String in territories.regions:
+		if territories.region_state(region) == "developed" and not outpost_paid.has(region):
+			outpost_paid[region] = int(elapsed / 60.0)
 	home_raid.restore(data.get("home_raid", {"active": {}, "last": {}}))
 	navigation_revision = living.navigation_revision
 	_invalidate()
@@ -2119,13 +2268,17 @@ func _integer(value: Variant) -> bool:
 
 func _validate_state(state: Dictionary) -> bool:
 	# JSON hands back every number as a float, so the version is checked as a finite integer and cast once.
-	if not _integer(state.get("version")) or int(state["version"]) not in [1, 2, 3, 4]:
+	if not _integer(state.get("version")) or int(state["version"]) not in [1, 2, 3, 4, 5]:
 		return false
+	if int(state["version"]) >= 3 and not chronicle.valid(state.get("chronicle")): return false
+	var world = Chronicle.Territory.new()
+	if int(state["version"]) >= 5:
+		if not world.valid(state.get("territories")): return false
+		world.restore(state["territories"])
+		if world.regions != state["chronicle"]["regions"]: return false
 	if int(state["version"]) >= 4 and not needs.valid(state.get("needs"), float(world_specs["townMeal"]["secondsPerDay"])):
 		return false
-	if (int(state["version"]) >= 2 or state.has("living")) and not living.valid(state.get("living")):
-		return false
-	if int(state["version"]) >= 3 and not chronicle.valid(state.get("chronicle")):
+	if (int(state["version"]) >= 2 or state.has("living")) and not living.valid(state.get("living"), world):
 		return false
 	for key in ["buildings", "units", "enemies", "completed_quests"]:
 		if not state.get(key) is Array:
@@ -2146,30 +2299,37 @@ func _validate_state(state: Dictionary) -> bool:
 	if not state.get("raid_active") is bool or not state.get("raid_warning") is bool:
 		return false
 	if int(state.get("version", 1)) >= 4 and state.has("home_raid") and not home_raid.valid(state["home_raid"], state): return false
-	if state["units"].size() > 200 or state["buildings"].size() > 320 or state["enemies"].size() > 8:
+	var unit_limit: int = int(world.definitions["max_local_units"]) if int(state["version"]) >= 5 else 200
+	if state["units"].size() > unit_limit or state["buildings"].size() > world.buildable_tile_count() or state["enemies"].size() > 8:
 		return false
 	if (state["raid_active"] and state["raid_warning"]) or (not state["raid_active"] and not state["enemies"].is_empty()):
 		return false
 	var ids: Dictionary = {}
 	var building_index: Dictionary = {}
+	var occupied_tiles: Dictionary = {}
 	var hall_count: int = 0
 	for b in state["buildings"]:
 		if not b is Dictionary or not building_specs.has(str(b.get("type", ""))):
 			return false
-		for key in ["id", "x", "y", "size", "tier", "hp", "max_hp", "remaining", "reserve", "cooldown"]:
+		for key in ["id", "size", "tier", "hp", "max_hp", "remaining", "reserve", "cooldown"]:
 			if not _number(b.get(key)):
 				return false
 		var spec: Dictionary = building_specs[b["type"]]
-		for key in ["id", "x", "y", "size", "tier"]:
+		for key in ["x", "y"]:
+			if not _coordinate(b.get(key)) or float(b[key]) != floorf(float(b[key])): return false
+		if not world.can_unit_enter_point(float(b["x"]), float(b["y"])): return false
+		for key in ["id", "size", "tier"]:
 			if not _integer(b[key]):
 				return false
-		if int(b["size"]) != int(spec["size"]) or int(b["tier"]) < 1 or int(b["tier"]) > spec["tiers"].size() or float(b["x"]) + float(b["size"]) > 20 or float(b["y"]) + float(b["size"]) > 16:
+		if int(b["size"]) != int(spec["size"]) or int(b["tier"]) < 1 or int(b["tier"]) > spec["tiers"].size() or not world.can_build_at_tile(Vector2i(int(b["x"]), int(b["y"])), int(b["size"])):
 			return false
 		if ids.has(int(b["id"])) or int(b["id"]) >= int(state["next_id"]) or b["hp"] > b["max_hp"]:
 			return false
-		for other: Dictionary in building_index.values():
-			if Rect2i(int(b["x"]), int(b["y"]), int(b["size"]), int(b["size"])).intersects(Rect2i(int(other["x"]), int(other["y"]), int(other["size"]), int(other["size"]))):
-				return false
+		for y: int in range(int(b["y"]), int(b["y"]) + int(b["size"])):
+			for x: int in range(int(b["x"]), int(b["x"]) + int(b["size"])):
+				var tile := Vector2i(x, y)
+				if occupied_tiles.has(tile): return false
+				occupied_tiles[tile] = true
 		ids[int(b["id"])] = true
 		building_index[int(b["id"])] = b
 		hall_count += 1 if b["type"] == "hall" else 0
@@ -2183,10 +2343,11 @@ func _validate_state(state: Dictionary) -> bool:
 			if hostile and u.has("raids_resources") and not u["raids_resources"] is bool: return false
 			if (hostile and u.get("type") != "raider") or (not hostile and not troop_specs.has(str(u.get("type", "")))):
 				return false
-			for key in ["id", "x", "y", "hp", "max_hp", "cooldown"]:
+			for key in ["id", "hp", "max_hp", "cooldown"]:
 				if not _number(u.get(key)):
 					return false
-			if float(u["x"]) >= 20 or float(u["y"]) >= 16 or ids.has(int(u["id"])) or int(u["id"]) >= int(state["next_id"]) or u["hp"] > u["max_hp"] or not u.get("phase") is String:
+			if not _coordinate(u.get("x")) or not _coordinate(u.get("y")): return false
+			if not world.can_unit_enter_point(float(u["x"]), float(u["y"])) or ids.has(int(u["id"])) or int(u["id"]) >= int(state["next_id"]) or u["hp"] > u["max_hp"] or not u.get("phase") is String:
 				return false
 			ids[int(u["id"])] = true
 			if not hostile:
@@ -2206,8 +2367,9 @@ func _validate_state(state: Dictionary) -> bool:
 					if str(building_specs[post["type"]].get("workplace", "")) != str(u["type"]) \
 							and not (GUARD_POSTS.has(str(post["type"])) and str(troop_specs[str(u["type"])]["role"]) == "combat"):
 						return false
-				if not u["order"].is_empty() and (u["order"].size() != 2 or not _number(u["order"][0]) or not _number(u["order"][1]) or u["order"][0] >= 20 or u["order"][1] >= 16):
-					return false
+				if not u["order"].is_empty():
+					if u["order"].size() != 2 or not _coordinate(u["order"][0]) or not _coordinate(u["order"][1]): return false
+					if not world.can_unit_enter_point(float(u["order"][0]), float(u["order"][1])): return false
 				for key in ["fx", "fy", "rx", "ry", "think", "sx", "sy"]:
 					var extra: Variant = u.get(key, -1.0)
 					if not (extra is int or extra is float) or not is_finite(float(extra)):
@@ -2230,6 +2392,9 @@ func _validate_state(state: Dictionary) -> bool:
 		if quest_id not in known:
 			return false
 	if int(state["version"]) >= 3:
+		if not state.get("optional_won", {}) is Dictionary: return false
+		for id: Variant in state.get("optional_won", {}):
+			if not id is String or not state["optional_won"][id] is bool: return false
 		if not state.get("quest_progress") is Dictionary or state["quest_progress"].size() > known.size():
 			return false
 		for quest_id: Variant in state["quest_progress"]:
@@ -2247,7 +2412,7 @@ func _validate_state(state: Dictionary) -> bool:
 			if not _number(stats.get(field, 0)):
 				return false
 		for field in ["kills_by", "delivered"]:
-			var tally: Dictionary = stats.get(field, {})
+			var tally: Variant = stats.get(field, {})
 			if not tally is Dictionary:
 				return false
 			if tally.size() > 64:
@@ -2257,7 +2422,21 @@ func _validate_state(state: Dictionary) -> bool:
 					return false
 	if int(state["version"]) >= 4 and not frontier.valid(state.get("frontier"), state["units"], state["chronicle"], troop_specs):
 		return false
+	if int(state["version"]) >= 5 and not exploration.valid(state.get("exploration", Exploration.new().state()), state, world, troop_specs): return false
+	if int(state["version"]) >= 5:
+		if not state.get("outpost_paid", {}) is Dictionary: return false
+		for region: Variant in state.get("outpost_paid", {}):
+			if not region is String or str(region) not in world.region_definitions: return false
+			if not _integer(state["outpost_paid"][region]) or int(state["outpost_paid"][region]) > int(float(state.get("elapsed", 0)) / 60.0) + 1: return false
+		if not state.get("threat", {}) is Dictionary: return false
+		for region: Variant in state.get("threat", {}):
+			if not region is String or str(region) not in world.region_definitions: return false
+			if not _number(state["threat"][region]) or float(state["threat"][region]) < 0 or float(state["threat"][region]) > 100: return false
 	return true
+
+
+func unit_reserved(id: int) -> bool:
+	return exploration.reserved(id) or frontier.reserved(id)
 
 
 func save_game(path: String = "user://village-v1.json") -> bool:

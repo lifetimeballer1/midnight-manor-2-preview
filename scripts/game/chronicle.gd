@@ -7,6 +7,7 @@ class_name Chronicle
 # what the player has *earned*, so exactly one save section needs migrating.
 
 const CONFIG_PATH := "res://data/chronicle.json"
+const Territory = preload("res://scripts/game/territory_state.gd")
 const REGION_ORDER: Array[String] = ["starwatch-ridge", "whisperwood", "ashfall-march", "blackwater-mouth", "southreach", "dawnfields", "pale-coast"]
 
 # Behaviour keys the sim queries. Research grants these, so a tech that only
@@ -24,7 +25,11 @@ var config: Dictionary = {}
 var act: int = 1
 var unlocked: Dictionary = {}
 var unlock_sources: Dictionary = {}
-var regions: Dictionary = {}
+var territories = Territory.new()
+# Legacy public access remains a facade, not a second progression authority.
+var regions: Dictionary:
+	get: return territories.regions
+	set(value): territories.regions = value
 var doctrines: Array[String] = []
 var great_works: Array[String] = []
 var reputation: int = 0
@@ -601,6 +606,8 @@ func valid(data: Variant) -> bool:
 			return false
 	if not payload.get("banners") is Array or payload["banners"].size() > 4:
 		return false
+	for banner: Variant in payload["banners"]:
+		if not banner is Dictionary: return false
 	return true
 
 

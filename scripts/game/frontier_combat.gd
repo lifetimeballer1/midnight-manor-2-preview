@@ -8,6 +8,7 @@ var attempt: int = 0
 
 
 func reason(sim, region: String, crew: Array) -> String:
+	if not sim.exploration.active.is_empty(): return "The scouting party must return first."
 	if not active.is_empty(): return "An expedition is already away."
 	if sim.chronicle.region_data(region).is_empty(): return "Unknown region."
 	if sim.chronicle.act < 4: return "Requires Act IV / Beyond the Lanterns."
@@ -52,6 +53,12 @@ func begin(sim, region: String, crew: Array) -> bool:
 
 func _body(id: int, type_name: String, x: float, y: float, hp: float, maximum: float, damage: float, reach: float, speed: float) -> Dictionary:
 	return {"id": id, "type": type_name, "x": x, "y": y, "hp": hp, "max_hp": maximum, "damage": damage, "range": reach, "speed": speed, "cooldown": 0.0, "phase": "idle", "order": [], "fx": x, "fy": y}
+
+
+func reserved(id: int) -> bool:
+	for body: Dictionary in active.get("army", []):
+		if int(body["id"]) == id: return true
+	return false
 
 
 func tick(dt: float) -> void:
@@ -125,6 +132,7 @@ func withdraw() -> void:
 
 func settle(sim) -> bool:
 	if active.is_empty() or active["status"] == "running": return false
+	if not valid(state(), sim.units, sim.chronicle.state(), sim.troop_specs): return false
 	var won: bool = active["status"] == "won"
 	if won and not sim.chronicle.set_region(active["region"], active["target"]).is_empty(): return false
 	var fallen: int = 0
@@ -137,6 +145,7 @@ func settle(sim) -> bool:
 		gold = 40 + sim.chronicle.region_order().find(active["region"]) * 15
 		sim.raid_stats["expeditions"] += 1
 		sim._reward({"gold": gold})
+		sim.threat[active["region"]] = 0.0
 	for enemy: Dictionary in active["enemies"]:
 		if enemy["hp"] <= 0.0:
 			sim.raid_stats["kills"] += 1
@@ -185,6 +194,9 @@ func valid(data: Variant, units: Array, progression: Dictionary, roles: Dictiona
 					if int(unit["id"]) == int(body["id"]) and unit["type"] == body["type"] and roles[unit["type"]]["role"] == "combat" and unit["max_hp"] == body["max_hp"]: found = true
 				if not found: return false
 			elif body.get("type", "") not in ["raider", "scout", "archer", "breaker", "ram", "bombard"]: return false
+	if battle["status"] == "won" and (alive(battle["enemies"]) != 0 or alive(battle["army"]) == 0): return false
+	if battle["status"] == "lost" and (alive(battle["army"]) != 0 or alive(battle["enemies"]) == 0): return false
+	if battle["status"] == "running" and (alive(battle["army"]) == 0 or alive(battle["enemies"]) == 0 or battle["clock"] >= 180): return false
 	return true
 
 

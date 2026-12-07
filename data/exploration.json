@@ -1,0 +1,14 @@
+{
+  "min_act": 4,
+  "max_crew": 4,
+  "cost": {"food": 15, "gold": 5},
+  "travel_seconds": 120,
+  "local_timeout": 60,
+  "discovery_insight": 15,
+  "roles": ["scout", "ranger", "woodward", "warrior", "archer"],
+  "events": [
+    {"id": "old-camp", "text": "An abandoned camp held a sealed purse beneath its cold hearth.", "gold": 10},
+    {"id": "trail-marks", "text": "Paired cuts on old trees marked a forgotten safe trail.", "gold": 0},
+    {"id": "chapel-bell", "text": "A ruined chapel's bell still answered the evening wind.", "gold": 5}
+  ]
+}
