@@ -47,6 +47,7 @@ func _initialize() -> void:
 
 func _run() -> void:
 	sim = Sim.new()
+	seed(12345)
 	act_time[sim.chronicle.act] = 0.0
 	act_open[sim.chronicle.act] = sim.chronicle.act_name(sim.chronicle.act)
 	var elapsed := 0.0
@@ -110,8 +111,7 @@ func _policy() -> void:
 	sim.collect_all()
 	_repair()
 	_keep_defenders()
-	_keep_workers()
-	_assign_idle()
+	_staff_workplaces()
 	_research()
 	_follow_objectives()
 	_ensure_beds()
@@ -171,31 +171,44 @@ func _keep_defenders() -> void:
 			return
 
 
-func _keep_workers() -> void:
+func _staff_workplaces() -> void:
+	var needed: Dictionary = {}
+	for building: Dictionary in sim.buildings:
+		if float(building.get("hp", 0.0)) <= 0.0 or float(building.get("remaining", 0.0)) > 0.0:
+			continue
+		var workplace: String = str(sim.building_specs[building["type"]].get("workplace", ""))
+		if workplace == "":
+			continue
+		var crew := 0
+		for unit: Dictionary in sim.units:
+			if int(unit.get("workplace", -1)) == int(building["id"]):
+				crew += 1
+		if crew < 2:
+			needed[workplace] = int(needed.get(workplace, 0)) + (2 - crew)
+	for unit: Dictionary in sim.units:
+		if int(unit.get("workplace", -1)) >= 0:
+			continue
+		var type_name: String = str(unit["type"])
+		if int(needed.get(type_name, 0)) <= 0:
+			continue
+		for building: Dictionary in sim.buildings:
+			if str(sim.building_specs[building["type"]].get("workplace", "")) != type_name:
+				continue
+			if sim.assign(int(unit["id"]), int(building["id"])):
+				needed[type_name] = int(needed[type_name]) - 1
+				_count("assign")
+				break
 	var workers := 0
 	for unit: Dictionary in sim.units:
 		if str(sim.troop_specs[unit["type"]]["role"]) != "combat":
 			workers += 1
-	if workers >= 12:
+	if workers >= 14:
 		return
-	for role: String in ["farmer", "lumberjack", "miner", "builder"]:
-		if sim.recruit_reason(role).is_empty() and sim.recruit(role):
-			_count("recruit:" + role)
-			return
-
-
-func _assign_idle() -> void:
-	for unit: Dictionary in sim.units:
-		if int(unit.get("workplace", -1)) >= 0:
-			continue
-		if str(unit["type"]) in ["warrior", "archer"]:
-			continue
-		for building: Dictionary in sim.buildings:
-			if float(building.get("remaining", 0.0)) > 0.0:
-				continue
-			if sim.assign(int(unit["id"]), int(building["id"])):
-				_count("assign")
-				break
+	for workplace: String in needed.keys():
+		if int(needed[workplace]) > 0 and sim.recruit_reason(workplace).is_empty():
+			if sim.recruit(workplace):
+				_count("recruit:" + workplace)
+				return
 
 
 func _research() -> void:
