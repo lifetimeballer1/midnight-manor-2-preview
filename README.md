@@ -213,6 +213,9 @@ duplicate, persist through v5 saves and immediately authorize building, worker
 orders, trails, paving, navigation and camera bounds on both sides of the old
 rectangle, including negative coordinates. Raids spawn from the live envelope.
 `--claim-demo` stages secured Whisperwood with funds for map EXPANSION testing.
+Native claim-flow captures: `docs/previews/frontier-claim-390.png` and
+`frontier-claim-1280.png`. Regenerate them with
+`godot --path . --script res://tests/test_territory_claiming.gd -- --no-save --capture-dir=<existing absolute directory>`.
 
 ### Living Frontier: Outposts, Supply and Conflict
 

@@ -107,12 +107,38 @@ func test_claim_ui() -> void:
 	var button: Button = first_row.get_child(1)
 	check(button.size.y >= 44, "claim actions keep 44px touch targets")
 	check(game.frontier_claim_label.text.contains("80 Wood"), "expansion header states the claim price")
+	game.combat_banner.hide()
+	game._claim_parcel("parcel:999,999")
+	await process_frame
+	check(not game.combat_banner.visible, "a refused claim raises no celebration")
+	button = game.frontier_claims.get_child(0).get_child(1)
 	button.pressed.emit()
 	await process_frame
 	check(game.sim.territories.claims.size() == 2, "map claim button executes the territory transaction")
 	check(game.sim.export_state() != before, "claiming changes persistent state, not just the chart")
+	check(game.combat_banner.visible and game.combat_banner.text == "NEW LAND CLAIMED", "a successful claim raises the celebration banner")
+	await capture_claim(game)
 	game.free()
 	await process_frame
+
+
+func capture_claim(game) -> void:
+	for argument: String in OS.get_cmdline_user_args():
+		if not argument.begins_with("--capture-dir=") or DisplayServer.get_name() == "headless": continue
+		var directory: String = argument.trim_prefix("--capture-dir=")
+		if not directory.is_absolute_path() or not DirAccess.dir_exists_absolute(directory):
+			check(false, "capture directory exists")
+			return
+		for width: int in [390, 1280]:
+			root.size = Vector2i(width, 844 if width == 390 else 800)
+			await process_frame
+			game._layout_ui()
+			(game.side_content.get_parent() as ScrollContainer).scroll_vertical = 0
+			await process_frame
+			await RenderingServer.frame_post_draw
+			check(root.get_texture().get_image().save_png(directory.path_join("frontier-claim-%d.png" % width)) == OK, "native claim-flow capture succeeds")
+		root.size = Vector2i(390, 844)
+		await process_frame
 
 
 func finish() -> void:
