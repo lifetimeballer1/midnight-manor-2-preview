@@ -11,14 +11,17 @@ extends SceneTree
 ##   godot --headless --path . --script res://tests/campaign_probe.gd -- --no-save
 ## Optional: -- --seconds=3600 to change the simulated budget.
 ##
-## Observed (2026-12-07, Godot 4.7.2 headless, 1800s budget):
-## - Acts I-III complete with ordinary actions: Act II at 69s, Act III at
-##   401s, Act IV at 995s (23 of 44 quests).
-## - Act IV's scout and delivery objectives complete automatically; securing
-##   the ridge needs the separate frontier battle scene, so the probe stops
-##   there.
+## Observed (2026-12-07, Godot 4.7.2 headless, 1800s budget, repeated runs):
+## - Acts I-II always complete quickly: Act II at 69-73s, Act III at ~400s.
+## - Best run: Act IV at 995s, Act V at 1544s (26 of 44 quests).
+## - Later runs stalled in Act III: the bastion and oathstone are not
+##   affordable for long stretches, and the Act III hold-out (240s in a raid)
+##   depends on how long a raid lasts. Results vary with raid RNG.
+## - Frontier scouting, delivery and the frontier battle are all driven from
+##   the probe (scouted -> contested -> secured), so Act IV completes.
 ## - This is a reachability probe with a greedy bot, not a balance or
-##   play-feel certification.
+##   play-feel certification. Tight resource gates may be bot weakness or a
+##   real pacing issue; a human playthrough is needed to tell them apart.
 
 const Sim = preload("res://scripts/game/village_sim.gd")
 const STEP := 0.05
@@ -28,6 +31,8 @@ var sim
 var seconds_budget := 3600.0
 var policy_wait := 0.0
 var policy_ticks := 0
+var pending_build := false
+var beds_blocked := false
 var act_time: Dictionary = {}
 var act_open: Dictionary = {}
 var actions: Dictionary = {}
@@ -50,6 +55,7 @@ func _run() -> void:
 			_policy()
 			policy_wait = 1.0
 		sim.tick(STEP)
+		_frontier_tick()
 		elapsed += STEP
 		policy_wait -= STEP
 		var act: int = sim.chronicle.act
@@ -104,6 +110,7 @@ func _policy() -> void:
 	sim.collect_all()
 	_repair()
 	_keep_defenders()
+	_keep_workers()
 	_assign_idle()
 	_research()
 	_follow_objectives()
@@ -112,12 +119,21 @@ func _policy() -> void:
 
 
 func _ensure_beds() -> void:
-	if sim.recruit_reason("warrior").contains("beds"):
+	if beds_blocked:
 		_build_one("cottage")
 
 
+func _frontier_tick() -> void:
+	if sim.frontier.active.is_empty():
+		return
+	sim.frontier.tick(STEP)
+	if str(sim.frontier.active.get("status", "")) != "running":
+		if sim.frontier.settle(sim):
+			_count("frontier_settle")
+
+
 func _grow_economy() -> void:
-	if policy_ticks % 10 != 0:
+	if policy_ticks % 10 != 0 or pending_build:
 		return
 	var producers: Dictionary = {}
 	for building: Dictionary in sim.buildings:
@@ -150,6 +166,19 @@ func _keep_defenders() -> void:
 	if fighters >= DEFENDERS:
 		return
 	for role: String in ["warrior", "archer"]:
+		if sim.recruit_reason(role).is_empty() and sim.recruit(role):
+			_count("recruit:" + role)
+			return
+
+
+func _keep_workers() -> void:
+	var workers := 0
+	for unit: Dictionary in sim.units:
+		if str(sim.troop_specs[unit["type"]]["role"]) != "combat":
+			workers += 1
+	if workers >= 12:
+		return
+	for role: String in ["farmer", "lumberjack", "miner", "builder"]:
 		if sim.recruit_reason(role).is_empty() and sim.recruit(role):
 			_count("recruit:" + role)
 			return
@@ -191,37 +220,41 @@ func _follow_objectives() -> void:
 			if sim._objective_value(objective) >= sim._objective_target(objective):
 				continue
 			_handle_objective(objective, wanted_builds, wanted_recruits)
-	_build_needed(wanted_builds)
+	pending_build = not _build_needed(wanted_builds)
 	_recruit_needed(wanted_recruits)
 
 
 func _handle_objective(objective: Dictionary, wanted_builds: Dictionary, wanted_recruits: Dictionary) -> void:
 	match str(objective["kind"]):
 		"build", "upgrade":
-			var type_name: String = str(objective.get("type", ""))
-			if type_name == "":
-				return
-			var count := 0
-			for building: Dictionary in sim.buildings:
-				if str(building["type"]) == type_name and float(building.get("hp", 1.0)) > 0.0:
-					count += 1
-			var need: int = int(objective.get("count", 1)) if objective.has("count") else int(objective.get("level", 1))
-			if count < need:
-				wanted_builds[type_name] = maxi(int(wanted_builds.get(type_name, 0)), need - count)
-			elif str(objective["kind"]) == "upgrade":
+			var level: int = int(objective.get("level", 1))
+			var types: Array = _types_of(objective)
+			var count_target: int = int(objective.get("count", 0))
+			for type_name: String in types:
+				var have := 0
 				for building: Dictionary in sim.buildings:
-					if str(building["type"]) == type_name and int(building.get("tier", 1)) < int(objective.get("level", 2)):
-						if sim.upgrade(int(building["id"])):
-							_count("upgrade")
-						return
+					if str(building["type"]) == type_name and float(building.get("hp", 1.0)) > 0.0:
+						have += 1
+				var need := 1
+				if types.size() == 1 and count_target > 0:
+					need = maxi(0, count_target - have)
+				elif have > 0:
+					need = 0
+				if need > 0:
+					wanted_builds[type_name] = maxi(int(wanted_builds.get(type_name, 0)), need)
+				elif str(objective["kind"]) == "upgrade":
+					for building: Dictionary in sim.buildings:
+						if str(building["type"]) == type_name and int(building.get("tier", 1)) < level:
+							if sim.upgrade(int(building["id"])):
+								_count("upgrade")
 		"recruit":
-			var role: String = str(objective.get("type", ""))
-			var count := 0
-			for unit: Dictionary in sim.units:
-				if str(unit["type"]) == role:
-					count += 1
-			if count < int(objective.get("count", 1)):
-				wanted_recruits[role] = maxi(int(wanted_recruits.get(role, 0)), int(objective.get("count", 1)) - count)
+			for role: String in _types_of(objective):
+				var count := 0
+				for unit: Dictionary in sim.units:
+					if str(unit["type"]) == role:
+						count += 1
+				if count == 0:
+					wanted_recruits[role] = maxi(int(wanted_recruits.get(role, 0)), 1)
 		"population":
 			var beds := 0
 			for building: Dictionary in sim.buildings:
@@ -244,35 +277,74 @@ func _handle_objective(objective: Dictionary, wanted_builds: Dictionary, wanted_
 				if not crew.is_empty() and sim.exploration.begin(sim, region, crew):
 					_count("scout")
 		"secure_region":
-			pass  # secured through the separate frontier battle scene, not the sim loop
+			var region: String = str(objective.get("region", ""))
+			var state: String = sim.territories.region_state(region)
+			if state in ["scouted", "contested"] and sim.frontier.active.is_empty() and sim.exploration.active.is_empty():
+				var crew: Array = []
+				for unit: Dictionary in sim.units:
+					if crew.size() >= 4:
+						break
+					if float(unit["hp"]) <= 0.0 or sim.frontier.reserved(int(unit["id"])):
+						continue
+					if str(sim.troop_specs[unit["type"]]["role"]) == "combat":
+						crew.append(int(unit["id"]))
+				if not crew.is_empty() and sim.frontier.begin(sim, region, crew):
+					_count("frontier")
 		"defeat", "survive_raid", "preserve_gate", "defend_for_time":
 			pass  # handled by the live raid simulation
 
 
-func _build_needed(wanted: Dictionary) -> void:
-	var buildable: Array = sim.building_specs.keys()
+func _build_needed(wanted: Dictionary) -> bool:
+	var all_built := true
 	for type_name: String in wanted.keys():
-		if not type_name in buildable:
+		if not sim.building_specs.has(type_name):
 			continue
 		for i: int in int(wanted[type_name]):
 			if not _build_one(type_name):
+				all_built = false
 				break
+	return all_built
+
+
+func _types_of(objective: Dictionary) -> Array:
+	var types: Array = objective.get("types", [])
+	if types.is_empty() and objective.has("type"):
+		types = [str(objective["type"])]
+	return types
 
 
 func _build_one(type_name: String) -> bool:
 	for y: int in range(0, 16):
 		for x: int in range(0, 20):
-			if sim.build_reason(type_name, x, y).is_empty():
-				if sim.build(type_name, x, y):
+			if sim.build_reason(type_name, x, y).is_empty() and sim.build(type_name, x, y):
+				_count("build:" + type_name)
+				return true
+	for parcel: String in sim.territories.claims:
+		var bounds: Rect2i = sim.territories.parcel_bounds(parcel)
+		for y: int in range(bounds.position.y, bounds.end.y):
+			for x: int in range(bounds.position.x, bounds.end.x):
+				if sim.build_reason(type_name, x, y).is_empty() and sim.build(type_name, x, y):
 					_count("build:" + type_name)
 					return true
+	_try_claim()
 	return false
 
 
+func _try_claim() -> void:
+	for parcel: String in sim.territories.claimable_parcels():
+		if sim.claim_reason(parcel).is_empty() and sim.claim_parcel(parcel):
+			_count("claim")
+		return
+
+
 func _recruit_needed(wanted: Dictionary) -> void:
+	beds_blocked = false
 	for role: String in wanted.keys():
 		for i: int in int(wanted[role]):
-			if not sim.recruit_reason(role).is_empty():
+			var reason: String = sim.recruit_reason(role)
+			if reason.contains("beds"):
+				beds_blocked = true
+			if not reason.is_empty():
 				break
 			if sim.recruit(role):
 				_count("recruit:" + role)
