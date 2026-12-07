@@ -63,7 +63,7 @@ func _run() -> void:
 		if not act_time.has(act):
 			act_time[act] = elapsed
 			act_open[act] = sim.chronicle.act_name(act)
-			print("ACT %d OPEN at t=%.0fs / %s" % [act, elapsed, act_open[act]])
+			print("ACT %d OPEN at t=%.0fs / %s / resources=%s" % [act, elapsed, act_open[act], JSON.stringify(sim.resources)])
 	print("REACHED_ACT=", sim.chronicle.act, " QUESTS_DONE=", sim.completed_quests.size(), " OF=", sim.quests.size(), " ELAPSED=%.0fs" % elapsed)
 	print("ACT_TIMES=", JSON.stringify(act_time))
 	print("ACTIONS=", JSON.stringify(actions))
