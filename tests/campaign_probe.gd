@@ -28,6 +28,13 @@ extends SceneTree
 ##   calls in policy), so develop/supply/threat-choice coverage remains
 ##   fixture-suites + human pillar test only.
 ##
+## 2026-12-08: `--develop-outpost` is an opt-in mode that leaves the
+## proven default policy untouched. It makes the bot spend the real
+## develop_region command once a region is secured, then logs the live
+## supply_readout and threat at the moment of development and after 120s.
+## It closes bot coverage for steps 5-6 of the pillar protocol without
+## pretending to be the human play-feel gate.
+##
 ## Observed (2026-12-07, Godot 4.7.2 headless, seeded):
 ## - Act II at 69s, Act III at 401s, Act IV at 1330s, Act V at 1669s,
 ##   Act VI at 1708s, Act VII at 3075s, Act VIII at 3075s, Act IX at 3630s,
@@ -55,13 +62,59 @@ var beds_blocked := false
 var act_time: Dictionary = {}
 var act_open: Dictionary = {}
 var actions: Dictionary = {}
+var develop_outpost_mode: bool = false
+var developed_region: String = ""
+var developed_at: float = -1.0
+var develop_diagnosed: bool = false
 
 
 func _initialize() -> void:
 	for argument: String in OS.get_cmdline_user_args():
 		if argument.begins_with("--seconds="):
 			seconds_budget = float(argument.trim_prefix("--seconds="))
+		elif argument == "--develop-outpost":
+			develop_outpost_mode = true
 	_run.call_deferred()
+
+
+## Opt-in coverage for the develop step: spend the real develop_region
+## command on the first secured region, once affordable. No cheat grants.
+func _maybe_develop() -> void:
+	if not develop_outpost_mode or not developed_region.is_empty():
+		return
+	for region: String in sim.territories.regions:
+		if sim.territories.region_state(region) != "secured":
+			continue
+		if develop_outpost_mode and not sim._affordable({"wood": 120, "stone": 40}):
+			continue
+		if not sim.develop_region(region):
+			if not develop_diagnosed:
+				develop_diagnosed = true
+				print("DEVELOP_BLOCKED region=%s t=%.0fs level=%d insight=%.0f reason=%s" % [region, sim.elapsed, sim.village_level(), sim.living.insight, sim.notice])
+			continue
+		developed_region = region
+		developed_at = sim.elapsed
+		_count("develop:" + region)
+		_log_outpost("DEVELOPED")
+		return
+
+
+func _log_outpost(label: String) -> void:
+	if developed_region.is_empty():
+		return
+	var readout: Dictionary = sim.supply_readout(developed_region)
+	var yields: Dictionary = readout["yield_per_minute"]
+	var yield_text: String = "none"
+	if not yields.is_empty():
+		var parts: Array[String] = []
+		for resource: String in yields:
+			parts.append("%s=%s" % [resource, str(snappedf(float(yields[resource]), 0.1))])
+		yield_text = " + ".join(parts)
+	print("%s region=%s t=%.0fs supply=%s x%.1f paved=%d threat=%d yield=%s" % [
+		label, developed_region, sim.elapsed, str(readout["state"]),
+		float(readout["multiplier"]), int(readout["paved_roads"]),
+		int(readout["threat"]), yield_text,
+	])
 
 
 func _run() -> void:
@@ -73,11 +126,15 @@ func _run() -> void:
 	while elapsed < seconds_budget and sim.chronicle.act <= sim.chronicle.act_count():
 		if policy_wait <= 0.0:
 			_policy()
+			_maybe_develop()
 			policy_wait = 1.0
 		sim.tick(STEP)
 		_frontier_tick()
 		elapsed += STEP
 		policy_wait -= STEP
+		if not developed_region.is_empty() and sim.elapsed >= developed_at + 120.0 and developed_at >= 0.0:
+			_log_outpost("OUTPOST_120S")
+			developed_at = -1.0
 		var act: int = sim.chronicle.act
 		if not act_time.has(act):
 			act_time[act] = elapsed
