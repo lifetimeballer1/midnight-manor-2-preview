@@ -55,6 +55,11 @@ _Last checkpoint: 2026-12-08 (current game imported; forward brainstorm)._
   Equivalence of the snapshot optimization verified identical at 900s.
   Bot never develops outposts: develop/supply/threat-choice still need
   the human pillar run. ELAPSED=14400 is the endless-mode cap artifact.
+- Opt-in `campaign_probe --develop-outpost` mode added (commit f8316e0):
+  spends the real develop_region command once Regional Outposts research
+  unlocks (village level 7, 130 Insight) and logs supply_readout/threat.
+  Default policy signature verified unchanged at 900s (71s/417s/24-of-46).
+  Long opt-in run (9500s budget) running in background; result pending.
 - Story 1 (opening scaffold) implemented: 2 new Act I missions + reorder
   in `data/quests.json` (46 total); chronicle/village fixtures updated.
   Full re-run after Stories 1+2: **28/28 suites PASS** (~1,400 checks).
