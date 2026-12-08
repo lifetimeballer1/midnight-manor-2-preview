@@ -69,7 +69,7 @@ func _run() -> void:
 	var region_states := {}
 	for region: String in sim.chronicle.region_order():
 		region_states[region] = sim.territories.region_state(region)
-	print("REGIONS=", JSON.stringify(region_states), " FRONTIER_LAST=", JSON.stringify(sim.frontier.last_result), " ATTEMPTS=", sim.frontier.attempt, " EXPLORATION=", JSON.stringify(sim.exploration.active), " EXPLO_LAST=", JSON.stringify(sim.exploration.last_result))
+	print("REGIONS=", JSON.stringify(region_states), " FRONTIER_LAST=", JSON.stringify(sim.frontier.last_result), " ATTEMPTS=", sim.frontier.attempt, " EXPLORATION=", JSON.stringify(sim.exploration.active), " EXPLO_LAST=", JSON.stringify(sim.exploration.last_result), " POP=", sim.units.size(), " BEDS=", sim.beds(), " CLAIMS=", JSON.stringify(sim.territories.claims), " BUILDABLE_TILES=", sim.territories.buildable_tile_count(), " BUILDINGS=", sim.buildings.size())
 	for quest: Dictionary in sim.quests:
 		if int(quest["act"]) > sim.chronicle.act:
 			continue
@@ -84,6 +84,19 @@ func _run() -> void:
 
 
 func _blocker(objective: Dictionary) -> String:
+	if str(objective["kind"]) == "construct_great_work":
+		var type_name: String = str(sim.chronicle.great_work_data(str(objective["id"])).get("building", str(objective["id"])))
+		var best_gw := "no tile scanned"
+		var found_gw := false
+		for y: int in range(0, 16):
+			for x: int in range(0, 20):
+				var reason_gw: String = sim.build_reason(type_name, x, y)
+				if reason_gw == "":
+					return " [buildable now, not attempted]"
+				if not found_gw or reason_gw.length() < best_gw.length():
+					best_gw = reason_gw
+					found_gw = true
+		return " [build reason: %s | unlock: %s]" % [best_gw, sim.unlock_reason(type_name)]
 	match str(objective["kind"]):
 		"build", "upgrade":
 			var type_name: String = str(objective.get("type", ""))
@@ -123,7 +136,12 @@ func _policy() -> void:
 
 func _ensure_beds() -> void:
 	if beds_blocked:
-		_build_one("cottage")
+		var cottages := 0
+		for building: Dictionary in sim.buildings:
+			if str(building["type"]) == "cottage" and float(building.get("hp", 1.0)) > 0.0:
+				cottages += 1
+		if cottages < 12:
+			_build_one("cottage")
 
 
 func _frontier_tick() -> void:
@@ -242,9 +260,11 @@ func _follow_objectives() -> void:
 
 func _handle_objective(objective: Dictionary, wanted_builds: Dictionary, wanted_recruits: Dictionary) -> void:
 	match str(objective["kind"]):
-		"build", "upgrade":
+		"build", "upgrade", "construct_great_work":
 			var level: int = int(objective.get("level", 1))
 			var types: Array = _types_of(objective)
+			if types.is_empty() and str(objective["kind"]) == "construct_great_work":
+				types = [str(sim.chronicle.great_work_data(str(objective["id"])).get("building", str(objective["id"])))]
 			var count_target: int = int(objective.get("count", 0))
 			for type_name: String in types:
 				var have := 0
@@ -269,8 +289,9 @@ func _handle_objective(objective: Dictionary, wanted_builds: Dictionary, wanted_
 				for unit: Dictionary in sim.units:
 					if str(unit["type"]) == role:
 						count += 1
-				if count == 0:
-					wanted_recruits[role] = maxi(int(wanted_recruits.get(role, 0)), 1)
+				var target: int = int(objective.get("count", 1))
+				if count < target:
+					wanted_recruits[role] = maxi(int(wanted_recruits.get(role, 0)), target - count)
 		"population":
 			var beds := 0
 			for building: Dictionary in sim.buildings:
@@ -284,30 +305,74 @@ func _handle_objective(objective: Dictionary, wanted_builds: Dictionary, wanted_
 				if sim.deliver(resource, int(objective.get("amount", 0))):
 					_count("deliver")
 		"scout_region":
-			var region: String = str(objective.get("region", ""))
-			if sim.territories.region_state(region) == "unseen" and sim.exploration.active.is_empty():
-				var crew: Array = []
-				for unit: Dictionary in sim.units:
-					if crew.size() < 2 and not sim.exploration.reserved(int(unit["id"])):
-						crew.append(int(unit["id"]))
-				if not crew.is_empty() and sim.exploration.begin(sim, region, crew):
-					_count("scout")
+			_scout_region(str(objective.get("region", "")))
 		"secure_region":
-			var region: String = str(objective.get("region", ""))
-			var state: String = sim.territories.region_state(region)
-			if state in ["scouted", "contested"] and sim.frontier.active.is_empty() and sim.exploration.active.is_empty():
-				var crew: Array = []
+			_scout_region(str(objective.get("region", "")))
+			_secure_region(str(objective.get("region", "")))
+		"prestige_unit", "prestige":
+			var has_bell := false
+			for building: Dictionary in sim.buildings:
+				if str(building["type"]) == "bell-tower" and float(building.get("hp", 1.0)) > 0.0:
+					has_bell = true
+			if not has_bell:
+				wanted_builds["bell-tower"] = maxi(int(wanted_builds.get("bell-tower", 0)), 1)
+			else:
 				for unit: Dictionary in sim.units:
-					if crew.size() >= 4:
-						break
-					if float(unit["hp"]) <= 0.0 or sim.frontier.reserved(int(unit["id"])):
+					if str(sim.troop_specs[unit["type"]]["role"]) != "combat" or float(unit["hp"]) <= 0.0 or int(unit.get("prestige", 0)) >= 5:
 						continue
-					if str(sim.troop_specs[unit["type"]]["role"]) == "combat":
-						crew.append(int(unit["id"]))
-				if not crew.is_empty() and sim.frontier.begin(sim, region, crew):
-					_count("frontier")
+					var max_level: int = int(sim.troop_specs[unit["type"]]["maxLevel"])
+					while int(unit["level"]) < max_level and sim.train(int(unit["id"])):
+						pass
+					if int(unit["level"]) >= max_level and sim.prestige(int(unit["id"])):
+						_count("prestige")
+					break
 		"defeat", "survive_raid", "preserve_gate", "defend_for_time":
 			pass  # handled by the live raid simulation
+
+
+func _scout_region(region: String) -> void:
+	if region == "" or sim.territories.region_state(region) != "unseen" or not sim.exploration.active.is_empty():
+		return
+	var crew: Array = []
+	for unit: Dictionary in sim.units:
+		if crew.size() >= 2:
+			break
+		if not sim.exploration.eligible(sim, unit):
+			continue
+		# Route-finding starts from the unit's tile; a villager standing on a
+		# building footprint cannot route to a frontier exit.
+		if sim._blocked(Vector2i(floori(float(unit["x"])), floori(float(unit["y"]))), false):
+			continue
+		crew.append(int(unit["id"]))
+	if not crew.is_empty() and sim.exploration.begin(sim, region, crew):
+		_count("scout")
+
+
+func _secure_region(region: String) -> void:
+	if region == "" or sim.territories.region_state(region) not in ["scouted", "contested"]:
+		return
+	if not sim.frontier.active.is_empty() or not sim.exploration.active.is_empty():
+		return
+	var crew: Array = []
+	var candidates: Array = []
+	for unit: Dictionary in sim.units:
+		if float(unit["hp"]) <= 0.0 or sim.frontier.reserved(int(unit["id"])):
+			continue
+		if str(sim.troop_specs[unit["type"]]["role"]) == "combat":
+			candidates.append(unit)
+	candidates.sort_custom(func(a, b) -> bool: return int(a["level"]) > int(b["level"]) or (int(a["level"]) == int(b["level"]) and float(a["hp"]) > float(b["hp"])))
+	for unit: Dictionary in candidates:
+		if crew.size() >= 8:
+			break
+		crew.append(int(unit["id"]))
+	# A player trains defenders before a hard expedition; mirror that so the
+	# bot can secure expansion regions beyond the Act IV tutorial fight.
+	for id: Variant in crew:
+		var unit: Dictionary = sim.get_unit(int(id))
+		while int(unit["level"]) < 8 and sim.train(int(id)):
+			pass
+	if not crew.is_empty() and sim.frontier.begin(sim, region, crew):
+		_count("frontier")
 
 
 func _build_needed(wanted: Dictionary) -> bool:
@@ -350,6 +415,14 @@ func _try_claim() -> void:
 	for parcel: String in sim.territories.claimable_parcels():
 		if sim.claim_reason(parcel).is_empty() and sim.claim_parcel(parcel):
 			_count("claim")
+			return
+	# No adjacent parcel is claimable yet: advance the region that parcel
+	# links to (in practice Whisperwood borders the manor), as a player would
+	# when the home parcel fills up.
+	for parcel: String in sim.territories.claimable_parcels():
+		var region: String = sim.territories.parcel_region(parcel)
+		_scout_region(region)
+		_secure_region(region)
 		return
 
 
