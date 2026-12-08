@@ -64,8 +64,12 @@ found by it and fixed in game code, not in the bot.
   the count, so this is treated as a dummy-driver artifact, not a leak in
   game references.
 
-Seeded probe act openings (sim seconds): II 69, III 401, IV 1330, V 1670,
-VI 1710, VII ~2900, VIII ~2900, IX 3630 (40/44 quests in a 7200 s budget).
+Seeded probe act openings (sim seconds): II 69, III 401, IV 1330, V 1669,
+VI 1708, VII 3075, VIII 3075, IX 3630, X 10443 - **all 44 quests complete**
+in a 10800 s budget. Completing Act X sets endless mode
+(`chronicle.endless`) with a closing banner; the sandbox continues.
+Act IX is the long pole for the bot (Pale Coast securing after the
+claiming chain); a human scouts it directly.
 
 Full regression after this pass: 26 GDScript suites, **1,380 checks,
 0 failures**; ArtCheck 310 assets pass; `pytest` 4 passed;

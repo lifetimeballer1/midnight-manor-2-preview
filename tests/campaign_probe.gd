@@ -12,8 +12,11 @@ extends SceneTree
 ## Optional: -- --seconds=3600 to change the simulated budget.
 ##
 ## Observed (2026-12-07, Godot 4.7.2 headless, seeded):
-## - Act II at 69s, Act III at 401s, Act IV at 1330s, Act V at 1671s
-##   (29 of 44 quests in a 3600s budget).
+## - Act II at 69s, Act III at 401s, Act IV at 1330s, Act V at 1669s,
+##   Act VI at 1708s, Act VII at 3075s, Act VIII at 3075s, Act IX at 3630s,
+##   Act X at 10443s - all 44 quests complete within a 10800s budget.
+## - Act IX is the long pole in bot time (secure Pale Coast after the
+##   southreach/blackwater claiming chain); a human scouts it directly.
 ## - Act III plate gate fixed by raid salvage (2 + wave/5 plate per won raid)
 ##   and a cumulative 60s hold-out; see docs/BALANCE_ACT3_REPORT.md.
 ## - Frontier scouting, delivery and the frontier battle are all driven from
