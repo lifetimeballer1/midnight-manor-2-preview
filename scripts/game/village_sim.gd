@@ -1709,7 +1709,6 @@ func _spawn_raid() -> void:
 		var hp: float = base * float(stats.get("hp", 1.0))
 		enemies.append({"id": _id(), "type": "raider", "role": role, "raids_resources": role == "scout" or (role == "raider" and index % 2 == 1), "faction": str(faction.get("id", "thornband")),
 			"x": point.x, "y": point.y, "hp": hp, "max_hp": hp, "phase": "walk", "cooldown": 0.0})
-	raid_stats["seconds_held"] = 0.0
 	notice = "Wave %d / %s / hold the Manor!" % [wave, str(faction.get("name", "Raiders"))]
 
 
@@ -1864,7 +1863,6 @@ func _finish_raid(victory: bool) -> void:
 	if not raid_active: return
 	if home_raid.active.is_empty(): home_raid.begin(self)
 	victory = home_raid.finish()
-	var held: float = float(raid_stats.get("seconds_held", 0.0))
 	raid_active = false
 	raid_warning = false
 	enemies.clear()
@@ -1887,10 +1885,9 @@ func _finish_raid(victory: bool) -> void:
 			notice = "The Manor stands / masons put the damage back."
 		else:
 			notice = "The Manor stands / salvage and recovery."
-		_reward({"gold": 20 + wave * 10})
+		_reward({"gold": 20 + wave * 10, "plate": 2 + int(wave / 5.0)})
 	else:
 		notice = "Defense breached / attackers earned %d stars. Repair and rise again." % home_raid.last["stars"]
-	raid_stats["seconds_held"] = maxf(held, 0.0)
 	events.append({"kind": "raid_result", "victory": victory})
 
 
@@ -2085,7 +2082,7 @@ func _maybe_start_scripted_raid(quest: Dictionary, record: Dictionary) -> void:
 	var wants_raid: bool = false
 	for objective: Dictionary in quest["objectives"]:
 		var kind: String = str(objective["kind"])
-		if kind == "survive_raid":
+		if kind == "survive_raid" or kind == "defend_for_time":
 			wants_raid = true
 		elif kind != "defend_for_time" and _objective_value(objective) < _objective_target(objective):
 			return

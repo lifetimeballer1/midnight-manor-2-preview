@@ -59,3 +59,36 @@ everything else here is reproducible from the seeded probe.
 - Seeded probe: Act III closes before t=900 s.
 - `test_campaign_actions` and `test_chronicle` stay green.
 - No save migration needed (no schema change).
+
+## Resolution (implemented 2026-12-07)
+
+The Emberforge is taught in Act V (`data/chronicle.json`), so the recommended
+forge trickle could not unblock Act III. Implemented instead:
+
+1. **Raid salvage.** A won raid now also pays plate:
+   `{"gold": 20 + wave * 10, "plate": 2 + int(wave / 5.0)}`
+   (`scripts/game/village_sim.gd`, `_finish_raid`). The 21 plate for the
+   Bastion + Oathstone comes from roughly 8-10 won raids - earned through the
+   defense loop the quests already teach, and a head start on the Act 6
+   Smeltery economy rather than a replacement for it.
+2. **Cumulative hold-out.** `seconds_held` previously reset at every raid
+   spawn and only ever held the last raid's duration, so the 240 s objective
+   punished strong defenses (fast raids). It now accumulates raid time across
+   raids, the `act3-close` target is 60 s ("Hold the wall: 60s of raid time"),
+   and `defend_for_time` quests summon their story raid on demand like
+   `survive_raid` quests (`_maybe_start_scripted_raid`).
+
+Measured outcome (seeded probe): Act III opens t=401 s, Act IV opens
+t=1330 s, Act V opens t=1671 s.
+
+Two further campaign gates found by the same probe and fixed alongside:
+
+- **Act V market frostwood.** The Wild Market cost 60 frostwood, but the only
+  frostwood producer (Frostgrove, 1.5/s) is unlocked by the Act 6 quest
+  `west-of-the-chalk`. Removed frostwood from the market cost.
+- **Exploration soft-lock.** If `_exit()` returned empty at the end of
+  `return_travel` (e.g. a new building blocking the old exit tile), the
+  scouting party retried forever, permanently blocking frontier expeditions
+  and therefore Act IV's `secure_region` objective. The return now falls back
+  to the original exit route; the returning walk's local timeout still
+  finishes a genuinely blocked party.

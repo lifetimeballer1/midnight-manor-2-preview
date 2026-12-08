@@ -165,7 +165,12 @@ func tick(sim, dt: float) -> void:
 		active["remaining"] = active["duration"]
 	else:
 		var entry: Dictionary = _exit(sim, active["crew"], active["region"])
-		if entry.is_empty(): return
+		if entry.is_empty():
+			# The world changed while the party was away (a new building can
+			# block the old exit tile). Reuse the route out rather than
+			# stranding the party in return_travel forever; the returning
+			# walk's local timeout still finishes a truly blocked party.
+			entry = {"exit": active["exit"], "muster": active["muster"]}
 		active["exit"] = entry["exit"]
 		for member: Dictionary in active["crew"]:
 			var unit: Dictionary = sim.get_unit(int(member["id"]))

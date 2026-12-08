@@ -835,8 +835,8 @@
       {
         "id": "hold-out",
         "kind": "defend_for_time",
-        "text": "Hold through the horn: 240s",
-        "seconds": 240
+        "text": "Hold the wall: 60s of raid time",
+        "seconds": 60
       }
     ],
     "xp": 300,

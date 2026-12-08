@@ -11,12 +11,11 @@ extends SceneTree
 ##   godot --headless --path . --script res://tests/campaign_probe.gd -- --no-save
 ## Optional: -- --seconds=3600 to change the simulated budget.
 ##
-## Observed (2026-12-07, Godot 4.7.2 headless, 1800s budget, repeated runs):
-## - Acts I-II always complete quickly: Act II at 69-73s, Act III at ~400s.
-## - Best run: Act IV at 995s, Act V at 1544s (26 of 44 quests).
-## - Later runs stalled in Act III: the bastion and oathstone are not
-##   affordable for long stretches, and the Act III hold-out (240s in a raid)
-##   depends on how long a raid lasts. Results vary with raid RNG.
+## Observed (2026-12-07, Godot 4.7.2 headless, seeded):
+## - Act II at 69s, Act III at 401s, Act IV at 1330s, Act V at 1671s
+##   (29 of 44 quests in a 3600s budget).
+## - Act III plate gate fixed by raid salvage (2 + wave/5 plate per won raid)
+##   and a cumulative 60s hold-out; see docs/BALANCE_ACT3_REPORT.md.
 ## - Frontier scouting, delivery and the frontier battle are all driven from
 ##   the probe (scouted -> contested -> secured), so Act IV completes.
 ## - This is a reachability probe with a greedy bot, not a balance or
@@ -67,6 +66,10 @@ func _run() -> void:
 	print("REACHED_ACT=", sim.chronicle.act, " QUESTS_DONE=", sim.completed_quests.size(), " OF=", sim.quests.size(), " ELAPSED=%.0fs" % elapsed)
 	print("ACT_TIMES=", JSON.stringify(act_time))
 	print("ACTIONS=", JSON.stringify(actions))
+	var region_states := {}
+	for region: String in sim.chronicle.region_order():
+		region_states[region] = sim.territories.region_state(region)
+	print("REGIONS=", JSON.stringify(region_states), " FRONTIER_LAST=", JSON.stringify(sim.frontier.last_result), " ATTEMPTS=", sim.frontier.attempt, " EXPLORATION=", JSON.stringify(sim.exploration.active), " EXPLO_LAST=", JSON.stringify(sim.exploration.last_result))
 	for quest: Dictionary in sim.quests:
 		if int(quest["act"]) > sim.chronicle.act:
 			continue
