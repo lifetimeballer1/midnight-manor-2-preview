@@ -3804,6 +3804,13 @@ func _initials_for(character: String) -> String:
 	return letters.to_upper() if not letters.is_empty() else "M"
 
 
+func _exit_tree() -> void:
+	sfx.stop()
+	wind.stop()
+	for player in sfx_pool:
+		player.stop()
+
+
 func _setup_audio() -> void:
 	# Root fix: sfx lived outside the tree, so every effect errored silently.
 	var bus: int = AudioServer.bus_count

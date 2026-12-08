@@ -417,6 +417,10 @@ func _stop() -> void:
 	playing = false
 
 
+func _exit_tree() -> void:
+	_stop()
+
+
 func stop() -> void:
 	entered = false
 	enabled = false
