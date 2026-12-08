@@ -39,3 +39,34 @@ Full regression after the P2 guard was added (editor-binary headless runs):
 The `TEMPLATE=false EDITOR=true` feature check confirms `DevGuard` is a no-op in
 editor and headless test runs. Its exported-build branch cannot be executed
 here because this machine has no web export templates installed.
+
+## Campaign completion pass (2026-12-07)
+
+Goal: a fresh save can finish all ten acts. The seeded campaign probe
+(`tests/campaign_probe.gd`) is the reachability harness; every gate below was
+found by it and fixed in game code, not in the bot.
+
+- **Act III plate gate.** Bastion (15 plate) + Oathstone (6 plate) were
+  unaffordable: the only pre-Act-VI plate sources were those quests' own
+  rewards. Won raids now pay plate salvage (`2 + wave/5`). See
+  `docs/BALANCE_ACT3_REPORT.md`.
+- **Hold-out objective.** `seconds_held` reset every raid, so the 240 s
+  target punished strong defenses. It now accumulates across raids, target
+  60 s, and `defend_for_time` quests summon their story raid on demand.
+- **Exploration soft-lock.** An empty return `_exit()` (new building on the
+  old exit tile) stranded a scout party in `return_travel` forever, blocking
+  all frontier expeditions and Act IV. Falls back to the original route.
+- **Act V market.** Removed 60 frostwood from the Wild Market cost;
+  Frostgrove (the only frostwood producer) unlocks in Act VI.
+- **Audio exit hygiene.** Game and music nodes stop all players in
+  `_exit_tree`. Headless fixtures still report ~12 leaked
+  AudioStreamWAV/PlaybackWAV instances at exit; stop/free does not change
+  the count, so this is treated as a dummy-driver artifact, not a leak in
+  game references.
+
+Seeded probe act openings (sim seconds): II 69, III 401, IV 1330, V 1670,
+VI 1710, VII ~2900, VIII ~2900, IX 3630 (40/44 quests in a 7200 s budget).
+
+Full regression after this pass: 26 GDScript suites, **1,380 checks,
+0 failures**; ArtCheck 310 assets pass; `pytest` 4 passed;
+`verify_assets.py` 310 assets pass.
