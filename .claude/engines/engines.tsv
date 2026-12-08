@@ -1,0 +1,5 @@
+engine	code_root	test_root	asset_root	run	build	test	smoke
+Godot	scripts	tests	art	"C:/Users/Bubs/OneDrive/Desktop/Assets/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64.exe" --path . --windowed --resolution 1280x720	"C:/Users/Bubs/OneDrive/Desktop/Assets/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64.exe" --headless --export-debug "Windows Desktop"	"C:/Users/Bubs/OneDrive/Desktop/Assets/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64.exe" --headless --path . --script res://tests/test_smoke.gd	"C:/Users/Bubs/OneDrive/Desktop/Assets/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64.exe" --headless --quit-after 5
+Unity	Assets	Assets/Tests	Assets	-	-	-	-
+Unreal	Source	Source/<Module>/Private/Tests	Content	-	-	-	-
+Web	src	tests	assets	npm run dev	npm run build	npm test	npm run smoke

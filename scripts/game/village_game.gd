@@ -1,0 +1,4530 @@
+extends Node3D
+
+const Sim = preload("res://scripts/game/village_sim.gd")
+const UI = preload("res://scripts/game/village_ui.gd")
+const Details = preload("res://scripts/game/village_details.gd")
+const ManorScore = preload("res://scripts/game/manor_music.gd")
+const BurstPool = preload("res://scripts/game/combat_burst_pool.gd")
+var burst_pool = BurstPool.new()
+var music = ManorScore.new()
+var details = Details.new()
+const NAVY := Color("152334")
+const GOLD := Color("d4b275")
+const PAPER := Color("f2e7cc")
+const TILE: float = 2.0
+const WorldView = preload("res://scripts/game/world_view_manager.gd")
+const FrontierMap = preload("res://scripts/game/frontier_map.gd")
+var world_view = WorldView.new()
+var frontier_map: Control
+var frontier_selected: String = "manor"
+var frontier_name: Label
+var frontier_details: Label
+var frontier_action: Button
+var frontier_develop: Button
+var frontier_claims: VBoxContainer
+var frontier_claim_label: Label
+var scout_status: Label
+var scout_recall: Button
+var expedition_mode: String = "battle"
+const MAP_ORIGIN := Vector3(-20, 0, -16)
+const ROAD_LIMIT: int = 320
+const EFFECT_LIMIT: int = 24
+const MODEL_LIMIT: int = 160
+# Cousin models: the two types without exports reuse the closest delivered
+# Mixar look. Every other type now resolves to its own exported tiers.
+const MODEL_COUSINS := {"stone_quarry": "mine", "bathhouse": "cottage", "stone-road": "wall", "city-wall": "stonewall", "forge-quarter": "forge", "grand-watchtower": "tower", "manner-citadel": "manor_hall", "grand-granary": "storehouse", "manor-gardens": "grove", "market-square": "market", "monument": "oathstone"}
+const ENEMY_MODELS := {"raider": "warrior", "scout": "ranger", "archer": "archer", "breaker": "halberdier", "ram": "sapper", "bombard": "sapper"}
+# Resource glyphs stay monochrome brass so the numbers stay the loudest thing.
+const RESOURCE_GLYPHS: Dictionary = {"wood": "W", "food": "F", "gold": "G", "lumber": "L", "stone": "S"}
+
+var sim = Sim.new()
+var camera := Camera3D.new()
+var environment := Environment.new()
+var sun := DirectionalLight3D.new()
+var fill := DirectionalLight3D.new()
+var fireflies: CPUParticles3D
+var mist: CPUParticles3D
+var stars: MeshInstance3D
+var rain: CPUParticles3D
+var rain_material: StandardMaterial3D
+var rain_level: float = 0.0
+var rain_target: float = 0.0
+var rain_clock: float = 100.0
+var mist_base: int = 22
+var rain_rings: Array[MeshInstance3D] = []
+var low_power: bool = false
+var device_tuned: bool = false
+var building_layer := Node3D.new()
+var actor_layer := Node3D.new()
+var ghost_layer := Node3D.new()
+var selection_marker := MeshInstance3D.new()
+var wall_row_marker := MultiMeshInstance3D.new()
+var wall_row_preview: Dictionary = {}
+var wall_row_details: Label
+var wall_row_confirm_button: Button
+var wall_row_cancel_button: Button
+var models: Dictionary = {}
+var tint_cache: Dictionary = {}
+var player_paths: Dictionary = {}
+var actors: Dictionary = {}
+var building_views: Dictionary = {}
+var catalog: Dictionary = {}
+var hud := Label.new()
+var raid_hud := Label.new()
+var message := Label.new()
+var inspect_text: Label
+var inspect_hp: ProgressBar
+var inspect_reserve: ProgressBar
+var sidebar := PanelContainer.new()
+var side_content := VBoxContainer.new()
+var bottom := PanelContainer.new()
+var placement_box := PanelContainer.new()
+var placement_label := Label.new()
+var confirm_button: Button
+var collect_button: Button
+var upgrade_button: Button
+var repair_button: Button
+var move_button: Button
+var hire_buttons: Dictionary = {}
+var roster_count: int = -1
+var welcome := PanelContainer.new()
+var panel: String = ""
+var selected_building: int = -1
+var selected_unit: int = -1
+var build_type: String = ""
+var moving_id: int = -1
+var paving: bool = false
+var preview_tile := Vector2i(9999, 9999)
+var ghost_signature: String = ""
+var view_revision: int = -1
+var tick_accumulator: float = 0.0
+var ui_accumulator: float = 0.0
+var save_accumulator: float = 0.0
+var started: bool = false
+var paused: bool = false
+var focused: bool = true
+var night: bool = true
+var sound: bool = true
+var alarm_latched: bool = false
+var seen_raid_report: int = 0
+var raid_report_details: Label
+var dragging: bool = false
+var panning: bool = false
+var left_pressed: bool = false
+var left_dragged: bool = false
+var press_point := Vector2.ZERO
+var last_pointer := Vector2.ZERO
+var touches: Dictionary = {}
+var pinch_dist: float = 0.0
+var pinch_zoom: float = 0.0
+var pinch_mid := Vector2.ZERO
+var pinch_has_mid: bool = false
+var pinch_active: bool = false
+var pinch_angle: float = 0.0
+var pinch_yaw: float = 0.0
+var touch_mode: bool = false
+var placement_anchor := Vector2i(9999, 9999)
+var placement_row: Array[Vector2i] = []
+var actor_accumulator: float = 0.0
+var detail_accumulator: float = 0.0
+var lamp_accumulator: float = 0.0
+var save_blocked: bool = false
+var save_path: String = "user://village-v1.json"
+const SETTINGS_PATH := "user://manor-settings.json"
+var show_grid: bool = true
+var battery_saver: bool = false
+var shadows_on: bool = true
+var grid_layer := MeshInstance3D.new()
+var grid_button: Button
+var power_button: Button
+var shadow_button: Button
+# TEMP raid-start instrumentation (removed before commit).
+var spike_active: bool = false
+var spike_lines: Array[String] = []
+var spike_next: float = 0.0
+var spike_worst_tick: float = 0.0
+var spike_worst_actors: float = 0.0
+var target := Vector3(0, 0, 0)
+var yaw: float = 0.66
+var tilt: float = 0.75
+var zoom: float = 31.0
+var capture_path: String = ""
+var no_save: bool = false
+var sfx := AudioStreamPlayer.new()
+var sfx_pool: Array[AudioStreamPlayer] = []
+var sfx_index: int = 0
+var sfx_cache: Dictionary = {}
+var wind := AudioStreamPlayer.new()
+var moon: MeshInstance3D
+var motes: CPUParticles3D
+var clouds: Array[MeshInstance3D] = []
+var cricket_in: float = 3.0
+const DAY_LENGTH := 480.0
+var day_blend: float = 0.0
+var last_blend: float = -1.0
+var cycle_offset: float = 0.0
+var alarm_pulse := ColorRect.new()
+var sun_elev: float = -58.0
+var ao_cache: Dictionary = {}
+var ui: VillageUI
+var left_dock := PanelContainer.new()
+var left_content := VBoxContainer.new()
+var resource_stack := PanelContainer.new()
+var resource_rows: Dictionary = {}
+var resource_bars: Dictionary = {}
+var research_buttons: Dictionary = {}
+var research_sheet_buttons: Dictionary = {}
+var quest_label := Label.new()
+var research_label := Label.new()
+var build_cards: Dictionary = {}
+var build_category_order: Array[String] = []
+var workers_button: Button
+var nav: HBoxContainer
+var nav_shop: Button
+var nav_attack: Button
+var more_button: Button
+var collect_all_button: Button
+var collect_glow: bool = false
+var repair_all_button: Button
+var repair_glow: bool = false
+var nav_compact: bool = false
+var inspect_collect: Button
+var inspect_upgrade: Button
+var path_button: Button
+var research_button: Button
+var row_upgrade_button: Button
+var more_pave_button: Button
+var more_chronicle_button: Button
+var more_tech_button: Button
+var more_frontier_button: Button
+var more_board_button: Button
+var more_doctrine_button: Button
+var welcome_help: Label
+var combat_banner := Label.new()
+var toast := PanelContainer.new()
+var toast_label := Label.new()
+var more_sheet := PanelContainer.new()
+var road_layer := Node3D.new()
+var road_dirt := MeshInstance3D.new()
+var road_stone := MeshInstance3D.new()
+var road_revision: int = -2
+var road_cells: int = 0
+var ground_parts: Array[MeshInstance3D] = []
+var effect_nodes: Array[Node] = []
+var effect_tweens: Array[Tween] = []
+var capture_catalog: bool = false
+var capture_showcase: bool = false
+var capture_panel: String = ""
+var research_list := VBoxContainer.new()
+# --- Manor Chronicle surfaces -------------------------------------------------
+var tech_branch: String = ""
+var banner_panel := PanelContainer.new()
+var banner_row := HBoxContainer.new()
+var banner_label: Label
+var banner_left: float = 0.0
+var story_banner: Control
+var title_label: Label
+var crest_label: Label
+var pop_label: Label
+var level_bar: ProgressBar
+var horn_label: Label
+var objective_label: Label
+var tech_node_buttons: Dictionary = {}
+var mission_rows: Array[Dictionary] = []
+var shown_mission: String = ""
+var mentor_enabled: bool = true
+var mentor_button: Button
+var mentor_hint: Label
+var reset_dialog := ConfirmationDialog.new()
+var reset_was_paused: bool = false
+var tech_summary: Label
+var needs_label: Label
+var needs_summary: Label
+var hud_root: Control
+var battle_view: Node3D
+var expedition_region: String = ""
+var expedition_crew: Array[int] = []
+var expedition_launch: Button
+var expedition_feedback: Label
+var contract_views: Dictionary = {}
+var shown_board_seed: int = -1
+
+
+func _ready() -> void:
+	sim.paused = true
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--capture="):
+			capture_path = arg.trim_prefix("--capture=")
+			no_save = true
+		if arg == "--no-save":
+			no_save = true
+		if arg == "--day":
+			cycle_offset = 0.775 * DAY_LENGTH
+		if arg == "--catalog": capture_catalog = true
+		if arg == "--showcase": capture_showcase = true
+		if arg.begins_with("--ui="): capture_panel = arg.trim_prefix("--ui=")
+	var parsed: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://art/catalog.json"))
+	for entry: Dictionary in parsed["assets"]:
+		catalog[entry["asset"]] = entry
+	if not no_save and (FileAccess.file_exists(save_path) or FileAccess.file_exists(save_path + ".bak")):
+		save_blocked = not sim.load_game(save_path)
+	ui = UI.new()
+	ui.name = "VillageUI"
+	add_child(ui)
+	ui.thumbnail_ready.connect(_apply_thumbnail)
+	add_child(building_layer)
+	add_child(actor_layer)
+	burst_pool.name = "CombatBursts"
+	add_child(burst_pool)
+	add_child(ghost_layer)
+	world_view.name = "WorldView"
+	world_view.render_origin = MAP_ORIGIN
+	world_view.tile_size = TILE
+	add_child(world_view)
+	world_view.sync(sim.territories, ["manor"])
+	add_child(details)
+	details.setup_warnings(self)
+	add_child(music)
+	music.set_enabled(false)
+	_ground()
+	_haunted_outskirts()
+	_setup_roads()
+	_lighting()
+	add_child(camera)
+	camera.projection = Camera3D.PROJECTION_ORTHOGONAL
+	camera.current = true
+	camera.far = 250
+	_load_settings()
+	_camera_update()
+	_setup_marker()
+	_build_grid()
+	_setup_audio()
+	_ui()
+	_rebuild_buildings()
+	_update_actors(0)
+	_update_roads()
+	_refresh_hud()
+	get_viewport().size_changed.connect(_layout_ui)
+	if not get_window().size_changed.is_connected(_layout_ui):
+		get_window().size_changed.connect(_layout_ui)
+	_layout_ui()
+	if not capture_path.is_empty():
+		_enter_village()
+		if capture_showcase: _showcase()
+		if capture_catalog: _open_panel("build")
+		if not capture_panel.is_empty():
+			_seed_capture_panel()
+			_open_panel(capture_panel)
+		_capture()
+
+
+# Capture-only fixture so the Manor screens can be verified visually without a
+# player's save. Never runs during normal play.
+func _seed_capture_panel() -> void:
+	sim.resources["wood"] = 4000
+	sim.resources["food"] = 900
+	sim.resources["gold"] = 600
+	sim.xp = 1500
+	sim.chronicle.act = 3
+	sim.living.insight = 180
+	sim.living.discoveries.assign(["stoneworking", "road_masonry", "moon_orchards"])
+	sim.chronicle.grant_many(sim.chronicle.node("road_masonry").get("unlocks", []), "research:road_masonry")
+	sim.chronicle.grant("watchfire", "test")
+	sim.build("watchfire", 6, 2)
+	for unit in [1.0, 2.0]:
+		sim.tick(unit * 0.05)
+	sim.raid_warning = true
+	sim.raid_active = true
+	sim.chronicle.queue_banner("Rue the turncloak", "The eastern road has gone quiet. Send a Wayfinder beyond the wall.")
+
+
+func world_position(tile: Vector2, height: float = 0) -> Vector3:
+	return MAP_ORIGIN + Vector3(tile.x * TILE, height, tile.y * TILE)
+
+
+func _load_settings() -> void:
+	if FileAccess.file_exists(SETTINGS_PATH):
+		var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(SETTINGS_PATH))
+		if parsed is Dictionary:
+			if (parsed as Dictionary).has("show_grid"):
+				show_grid = bool((parsed as Dictionary)["show_grid"])
+			if (parsed as Dictionary).has("sound"):
+				sound = bool((parsed as Dictionary)["sound"])
+			if (parsed as Dictionary).has("battery_saver"):
+				battery_saver = bool((parsed as Dictionary)["battery_saver"])
+			if (parsed as Dictionary).has("shadows_on"):
+				shadows_on = bool((parsed as Dictionary)["shadows_on"])
+			if parsed.get("mentor_enabled") is bool:
+				mentor_enabled = parsed["mentor_enabled"]
+	_apply_power_settings()
+
+
+func _save_settings() -> void:
+	if no_save:
+		return
+	var f := FileAccess.open(SETTINGS_PATH, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify({"show_grid": show_grid, "sound": sound, "battery_saver": battery_saver, "shadows_on": shadows_on, "mentor_enabled": mentor_enabled}))
+
+
+func _apply_power_settings() -> void:
+	Engine.max_fps = 30 if battery_saver else 0
+	sun.shadow_enabled = shadows_on
+	device_tuned = false
+	if is_instance_valid(power_button):
+		power_button.text = "Battery saver: On" if battery_saver else "Battery saver: Off"
+	if is_instance_valid(shadow_button):
+		shadow_button.text = "Shadows: On" if shadows_on else "Shadows: Off"
+
+
+func _toggle_power() -> void:
+	battery_saver = not battery_saver
+	_save_settings()
+	_apply_power_settings()
+	sim.notice = "Battery saver on / 30 fps" if battery_saver else "Battery saver off / full fps"
+
+
+func _toggle_shadows() -> void:
+	shadows_on = not shadows_on
+	_save_settings()
+	_apply_power_settings()
+
+
+var grid_bounds := Rect2i(0, 0, 0, 0)
+
+
+func _build_grid() -> void:
+	# Claimed-parcel grid overlay, toggleable from Settings. One line mesh.
+	# Rebuilt whenever the playable envelope changes (see _refresh_domain_meshes).
+	var bounds: Rect2i = sim.territories.current_playable_bounds() if sim != null and sim.get("territories") != null else Rect2i(0, 0, 20, 16)
+	grid_bounds = bounds
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_LINES)
+	var col := Color(0.91, 0.86, 0.75, 0.22)
+	for claim: String in sim.territories.claims if sim != null and sim.get("territories") != null else ["manor"]:
+		var parcel: Rect2i = sim.territories.parcel_bounds(claim)
+		for gx in range(parcel.position.x, parcel.end.x + 1):
+			_add_grid_line(st, Vector2(gx, parcel.position.y), Vector2(gx, parcel.end.y), col)
+		for gz in range(parcel.position.y, parcel.end.y + 1):
+			_add_grid_line(st, Vector2(parcel.position.x, gz), Vector2(parcel.end.x, gz), col)
+	grid_layer.mesh = st.commit()
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.vertex_color_use_as_albedo = true
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.disable_receive_shadows = true
+	grid_layer.material_override = material
+	grid_layer.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	grid_layer.visible = show_grid
+	if not grid_layer.is_inside_tree():
+		add_child(grid_layer)
+
+
+func _add_grid_line(st: SurfaceTool, a: Vector2, b: Vector2, col: Color) -> void:
+	st.set_color(col)
+	st.set_normal(Vector3.UP)
+	st.add_vertex(world_position(a, 0.025))
+	st.set_color(col)
+	st.set_normal(Vector3.UP)
+	st.add_vertex(world_position(b, 0.025))
+
+
+func _toggle_grid() -> void:
+	show_grid = not show_grid
+	grid_layer.visible = show_grid
+	_save_settings()
+	if is_instance_valid(grid_button):
+		grid_button.text = "Grid: On" if show_grid else "Grid: Off"
+
+
+func _box(size: Vector3, at: Vector3, color: Color, parent: Node = null) -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	node.mesh = mesh
+	var material := StandardMaterial3D.new()
+	material.albedo_color = color
+	material.roughness = 0.9
+	node.material_override = material
+	node.position = at
+	if parent == null:
+		parent = self
+	parent.add_child(node)
+	return node
+
+
+func _haunted_outskirts() -> void:
+	var outskirts := Node3D.new()
+	outskirts.name = "HauntedOutskirts"
+	add_child(outskirts)
+	for location: Vector3 in [Vector3(-27, 0, -23), Vector3(29, 0, 19), Vector3(-30, 0, 18)]:
+		var ruin := Node3D.new()
+		ruin.position = location
+		ruin.rotation.y = location.x * 0.025
+		outskirts.add_child(ruin)
+		var stone := Color("5c6370")
+		_box(Vector3(0.7, 2.4, 0.7), Vector3(-1, 1.2, 0), stone, ruin)
+		_box(Vector3(0.7, 2.4, 0.7), Vector3(1, 1.2, 0), stone, ruin)
+		_box(Vector3(2.7, 0.6, 0.7), Vector3(0, 2.7, 0), stone.lightened(0.05), ruin)
+		for slot in 3:
+			var grave := Vector3(float(slot - 1) * 1.9, 0, 2.0 + slot * 0.3)
+			_box(Vector3(0.8, 0.14, 1.6), grave + Vector3(0, 0.07, 0.4), stone.darkened(0.1), ruin)
+			_box(Vector3(0.6, 0.95, 0.25), grave + Vector3(0, 0.475, -0.25), stone, ruin)
+
+
+func _ground() -> void:
+	for part: Node in ground_parts:
+		if is_instance_valid(part):
+			remove_child(part)
+			part.queue_free()
+	ground_parts.clear()
+	ground_parts.append(_box(Vector3(40, 0.32, 32), Vector3(0, -0.16, 0), Color("4d6038")))
+	if sim != null and sim.get("territories") != null:
+		for claim: String in sim.territories.claims:
+			if claim == "manor":
+				continue
+			var parcel: Rect2i = sim.territories.parcel_bounds(claim)
+			var centre := Vector2(parcel.position) + Vector2(parcel.size) * 0.5
+			ground_parts.append(_box(Vector3(parcel.size.x * TILE, 0.30, parcel.size.y * TILE), world_position(centre, -0.17), Color("54663d")))
+	var grass := Image.create(64, 64, false, Image.FORMAT_RGB8)
+	for y in 64:
+		for x in 64:
+			var value: float = 0.94 + sin(x * 0.32) * cos(y * 0.24) * 0.10 + sin((x + y) * 1.8) * 0.018
+			grass.set_pixel(x, y, Color(value, value, value))
+	ground_parts[0].material_override.albedo_texture = ImageTexture.create_from_image(grass)
+	for x in [-20.2, 20.2]:
+		ground_parts.append(_box(Vector3(0.4, 0.7, 32.8), Vector3(x, -0.35, 0), Color("243529")))
+	for z in [-16.2, 16.2]:
+		ground_parts.append(_box(Vector3(40, 0.7, 0.4), Vector3(0, -0.35, z), Color("243529")))
+	# The fixed cross path strips are gone; worn ground is drawn from living.cells instead.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 7
+	for index in 35:
+		var x: float = rng.randf_range(-19, 19)
+		var z: float = rng.randf_range(-15, 15)
+		if absf(x) < 14 and absf(z) < 11:
+			continue
+		ground_parts.append(_box(Vector3(0.3, 0.12, 0.3), Vector3(x, 0.06, z), Color("65745a")))
+	var patch_rng := RandomNumberGenerator.new()
+	patch_rng.seed = 19
+	for index in 22:
+		var shade: float = patch_rng.randf_range(-0.07, 0.07)
+		var disc := MeshInstance3D.new()
+		var disc_mesh := CylinderMesh.new()
+		disc_mesh.top_radius = 1.0
+		disc_mesh.bottom_radius = 1.0
+		disc_mesh.height = 0.012
+		disc_mesh.radial_segments = 24
+		disc.mesh = disc_mesh
+		var disc_material := StandardMaterial3D.new()
+		disc_material.albedo_color = Color(0.30 + shade, 0.38 + shade, 0.22 + shade * 0.6)
+		disc_material.roughness = 0.95
+		disc.material_override = disc_material
+		disc.position = Vector3(patch_rng.randf_range(-16.5, 16.5), 0.004 + index * 0.0004, patch_rng.randf_range(-13.0, 13.0))
+		disc.scale = Vector3(patch_rng.randf_range(1.2, 3.2), 1.0, patch_rng.randf_range(1.0, 2.4))
+		disc.rotation.y = patch_rng.randf_range(0.0, TAU)
+		add_child(disc)
+		ground_parts.append(disc)
+	if get_node_or_null("Scenery") == null:
+		_scenery()
+
+
+func _scenery() -> void:
+	var scenery := Node3D.new()
+	scenery.name = "Scenery"
+	add_child(scenery)
+	_box(Vector3(76, 0.5, 64), Vector3(0, -0.80, 0), Color("34452a"), scenery)
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 41
+	var trunk_material := StandardMaterial3D.new()
+	trunk_material.albedo_color = Color("4a3524")
+	trunk_material.roughness = 0.95
+	var crowns: Array[StandardMaterial3D] = []
+	for tone: String in ["2b4a2e", "264128", "35532f"]:
+		var crown_material := StandardMaterial3D.new()
+		crown_material.albedo_color = Color(tone)
+		crown_material.roughness = 0.9
+		crowns.append(crown_material)
+	var trunk_mesh := BoxMesh.new()
+	trunk_mesh.size = Vector3(0.28, 0.9, 0.28)
+	for index in 70:
+		var x: float = rng.randf_range(-33.0, 33.0)
+		var z: float = rng.randf_range(-27.0, 27.0)
+		if absf(x) < 23.5 and absf(z) < 19.5:
+			continue
+		var tree := Node3D.new()
+		tree.position = Vector3(x, -0.5, z)
+		tree.scale = Vector3.ONE * rng.randf_range(0.8, 1.5)
+		scenery.add_child(tree)
+		var trunk := MeshInstance3D.new()
+		trunk.mesh = trunk_mesh
+		trunk.material_override = trunk_material
+		trunk.position.y = 0.45
+		tree.add_child(trunk)
+		var crown_mesh := CylinderMesh.new()
+		crown_mesh.top_radius = 0.0
+		crown_mesh.bottom_radius = 0.95
+		crown_mesh.height = 2.0
+		crown_mesh.radial_segments = 7
+		var crown := MeshInstance3D.new()
+		crown.mesh = crown_mesh
+		crown.material_override = crowns[index % crowns.size()]
+		crown.position.y = 1.7
+		tree.add_child(crown)
+	var glow_ramp := Gradient.new()
+	glow_ramp.offsets = PackedFloat32Array([0.0, 0.25, 0.75, 1.0])
+	glow_ramp.colors = PackedColorArray([Color(1, 1, 1, 0), Color(1, 1, 1, 1), Color(1, 1, 1, 1), Color(1, 1, 1, 0)])
+	var glow_material := StandardMaterial3D.new()
+	glow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	glow_material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	glow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	glow_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	glow_material.disable_receive_shadows = true
+	glow_material.vertex_color_use_as_albedo = true
+	glow_material.albedo_color = Color("ffffff")
+	var glow_core := Gradient.new()
+	glow_core.offsets = PackedFloat32Array([0.0, 0.3, 1.0])
+	glow_core.colors = PackedColorArray([Color(1, 1, 1, 0.9), Color(1, 1, 1, 0.3), Color(1, 1, 1, 0)])
+	var glow_texture := GradientTexture2D.new()
+	glow_texture.gradient = glow_core
+	glow_texture.fill = GradientTexture2D.FILL_RADIAL
+	glow_texture.fill_from = Vector2(0.5, 0.5)
+	glow_texture.fill_to = Vector2(1.0, 0.5)
+	glow_texture.width = 64
+	glow_texture.height = 64
+	glow_material.albedo_texture = glow_texture
+	var glow_quad := QuadMesh.new()
+	glow_quad.size = Vector2(0.42, 0.42)
+	glow_quad.material = glow_material
+	fireflies = CPUParticles3D.new()
+	fireflies.name = "Fireflies"
+	fireflies.mesh = glow_quad
+	fireflies.amount = 70
+	fireflies.lifetime = 7.0
+	fireflies.preprocess = 7.0
+	fireflies.local_coords = false
+	fireflies.position = Vector3(0, 1.6, 0)
+	fireflies.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	fireflies.emission_box_extents = Vector3(19, 1.4, 15)
+	fireflies.direction = Vector3(0, 1, 0)
+	fireflies.spread = 180.0
+	fireflies.gravity = Vector3.ZERO
+	fireflies.initial_velocity_min = 0.15
+	fireflies.initial_velocity_max = 0.55
+	fireflies.scale_amount_min = 0.7
+	fireflies.scale_amount_max = 1.4
+	fireflies.color_ramp = glow_ramp
+	fireflies.color = Color("c9f070")
+	fireflies.visible = night
+	scenery.add_child(fireflies)
+	var mist_ramp := Gradient.new()
+	mist_ramp.offsets = PackedFloat32Array([0.0, 0.3, 0.7, 1.0])
+	mist_ramp.colors = PackedColorArray([Color(1, 1, 1, 0), Color(1, 1, 1, 1), Color(1, 1, 1, 1), Color(1, 1, 1, 0)])
+	var mist_core := Gradient.new()
+	mist_core.offsets = PackedFloat32Array([0.0, 0.5, 1.0])
+	mist_core.colors = PackedColorArray([Color(1, 1, 1, 0.9), Color(1, 1, 1, 0.5), Color(1, 1, 1, 0)])
+	var mist_texture := GradientTexture2D.new()
+	mist_texture.gradient = mist_core
+	mist_texture.fill = GradientTexture2D.FILL_RADIAL
+	mist_texture.fill_from = Vector2(0.5, 0.5)
+	mist_texture.fill_to = Vector2(1.0, 0.5)
+	mist_texture.width = 128
+	mist_texture.height = 128
+	var mist_material := StandardMaterial3D.new()
+	mist_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mist_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mist_material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mist_material.vertex_color_use_as_albedo = true
+	mist_material.albedo_texture = mist_texture
+	mist_material.albedo_color = Color(0.62, 0.7, 0.85, 0.35)
+	mist_material.disable_receive_shadows = true
+	var mist_quad := QuadMesh.new()
+	mist_quad.size = Vector2(8, 8)
+	mist_quad.material = mist_material
+	mist = CPUParticles3D.new()
+	mist.name = "Mist"
+	mist.mesh = mist_quad
+	mist.amount = 22
+	mist.lifetime = 20.0
+	mist.preprocess = 20.0
+	mist.local_coords = false
+	mist.position = Vector3(0, 0.5, 0)
+	mist.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	mist.emission_box_extents = Vector3(21, 0.1, 17)
+	mist.direction = Vector3(1, 0, 0.3)
+	mist.spread = 25.0
+	mist.gravity = Vector3.ZERO
+	mist.initial_velocity_min = 0.25
+	mist.initial_velocity_max = 0.5
+	mist.scale_amount_min = 0.7
+	mist.scale_amount_max = 1.3
+	mist.color_ramp = mist_ramp
+	mist.visible = night
+	scenery.add_child(mist)
+	var star_image := Image.create(1024, 1024, false, Image.FORMAT_RGBA8)
+	star_image.fill(Color(0, 0, 0, 0))
+	var star_rng := RandomNumberGenerator.new()
+	star_rng.seed = 77
+	for star_index in 150:
+		var sx: int = star_rng.randi_range(2, 1021)
+		var sy: int = star_rng.randi_range(2, 1021)
+		var bright: float = star_rng.randf_range(0.5, 1.0)
+		var tint: Color = Color(0.85, 0.9, 1.0).lerp(Color(1.0, 0.95, 0.8), star_rng.randf())
+		for dx in range(-1, 2):
+			for dy in range(-1, 2):
+				var falloff: float = 1.0 if dx == 0 and dy == 0 else (0.55 if dx == 0 or dy == 0 else 0.3)
+				star_image.set_pixel(sx + dx, sy + dy, Color(tint.r, tint.g, tint.b, bright * falloff))
+	star_image.generate_mipmaps()
+	var star_material := StandardMaterial3D.new()
+	star_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	star_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	star_material.albedo_texture = ImageTexture.create_from_image(star_image)
+	star_material.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	star_material.uv1_scale = Vector3(10, 10, 1)
+	star_material.disable_fog = true
+	star_material.disable_receive_shadows = true
+	var star_plane := PlaneMesh.new()
+	star_plane.size = Vector2(400, 400)
+	stars = MeshInstance3D.new()
+	stars.name = "Stars"
+	stars.mesh = star_plane
+	stars.material_override = star_material
+	stars.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	stars.position = Vector3(0, -9.0, 0)
+	stars.visible = night
+	scenery.add_child(stars)
+	rain_material = StandardMaterial3D.new()
+	rain_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	rain_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	rain_material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	rain_material.billboard_keep_scale = true
+	rain_material.albedo_color = Color(0.75, 0.85, 1.0, 0.0)
+	rain_material.disable_receive_shadows = true
+	var rain_quad := QuadMesh.new()
+	rain_quad.size = Vector2(0.035, 0.6)
+	rain_quad.material = rain_material
+	rain = CPUParticles3D.new()
+	rain.name = "Rain"
+	rain.mesh = rain_quad
+	rain.amount = 500
+	rain.lifetime = 0.85
+	rain.preprocess = 1.0
+	rain.local_coords = false
+	rain.position = Vector3(0, 12, 0)
+	rain.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	rain.emission_box_extents = Vector3(34, 0.2, 28)
+	rain.direction = Vector3(0.15, -1, 0.05)
+	rain.spread = 2.0
+	rain.gravity = Vector3(0, -26, 0)
+	rain.initial_velocity_min = 3.0
+	rain.initial_velocity_max = 5.0
+	rain.emitting = false
+	rain.visible = false
+	scenery.add_child(rain)
+	# Rain ripples: a handful of looping ground rings, cheaper than splash
+	# particles and shared with the pond-ripple look. Hidden unless raining.
+	var ring_rng := RandomNumberGenerator.new()
+	ring_rng.seed = 97
+	for i in 6:
+		var band := TorusMesh.new()
+		band.inner_radius = 0.42
+		band.outer_radius = 0.5
+		band.rings = 16
+		band.ring_segments = 6
+		var ring_material := StandardMaterial3D.new()
+		ring_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		ring_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		ring_material.albedo_color = Color(0.75, 0.85, 0.95, 0.5)
+		ring_material.disable_receive_shadows = true
+		var ripple := MeshInstance3D.new()
+		ripple.mesh = band
+		ripple.material_override = ring_material
+		ripple.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		ripple.position = Vector3(ring_rng.randf_range(-18.0, 18.0), 0.06, ring_rng.randf_range(-14.0, 14.0))
+		ripple.visible = false
+		scenery.add_child(ripple)
+		rain_rings.append(ripple)
+		var swell := ripple.create_tween().set_loops()
+		swell.tween_interval(0.45 * i)
+		swell.set_parallel(true)
+		swell.tween_property(ripple, "scale", Vector3.ONE * 1.6, 1.8).from(Vector3.ONE * 0.5)
+		swell.tween_property(ring_material, "albedo_color:a", 0.0, 1.8).from(0.5)
+	# Finished-game sky: a low moon with halo, day motes, drifting cloud
+	# shadows. All share the UI soft-disc texture; zero new assets.
+	var disc := UI.soft_disc_texture()
+	var moon_material := StandardMaterial3D.new()
+	moon_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	moon_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	moon_material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	moon_material.albedo_color = Color(0.91, 0.93, 0.97, 1.0)
+	moon_material.disable_fog = true
+	moon_material.disable_receive_shadows = true
+	var moon_quad := QuadMesh.new()
+	moon_quad.size = Vector2(7, 7)
+	moon_quad.material = moon_material
+	moon = MeshInstance3D.new()
+	moon.name = "Moon"
+	moon.mesh = moon_quad
+	moon.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	moon.position = Vector3(30, 32, -46)
+	moon.visible = night
+	scenery.add_child(moon)
+	var halo_material := StandardMaterial3D.new()
+	halo_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	halo_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	halo_material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	halo_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	halo_material.albedo_texture = disc
+	halo_material.albedo_color = Color(0.55, 0.62, 0.8, 0.3)
+	halo_material.disable_fog = true
+	halo_material.disable_receive_shadows = true
+	var halo_quad := QuadMesh.new()
+	halo_quad.size = Vector2(20, 20)
+	halo_quad.material = halo_material
+	var halo := MeshInstance3D.new()
+	halo.name = "MoonHalo"
+	halo.mesh = halo_quad
+	halo.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	halo.position = moon.position
+	halo.visible = night
+	scenery.add_child(halo)
+	moon.set_meta("halo", halo)
+	var mote_material := StandardMaterial3D.new()
+	mote_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mote_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	mote_material.billboard_mode = BaseMaterial3D.BILLBOARD_PARTICLES
+	mote_material.albedo_texture = disc
+	mote_material.albedo_color = Color(1.0, 0.94, 0.72, 1.0)
+	mote_material.disable_receive_shadows = true
+	var mote_quad := QuadMesh.new()
+	mote_quad.size = Vector2(0.22, 0.22)
+	mote_quad.material = mote_material
+	motes = CPUParticles3D.new()
+	motes.name = "DayMotes"
+	motes.mesh = mote_quad
+	motes.amount = 26
+	motes.lifetime = 9.0
+	motes.preprocess = 9.0
+	motes.local_coords = false
+	motes.position = Vector3(0, 1.4, 0)
+	motes.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
+	motes.emission_box_extents = Vector3(19, 1.2, 15)
+	motes.direction = Vector3(0, 1, 0)
+	motes.spread = 180.0
+	motes.gravity = Vector3.ZERO
+	motes.initial_velocity_min = 0.1
+	motes.initial_velocity_max = 0.3
+	motes.scale_amount_min = 0.5
+	motes.scale_amount_max = 1.0
+	motes.color = Color(1, 0.96, 0.8, 0.4)
+	motes.visible = not night
+	scenery.add_child(motes)
+	var cloud_material := StandardMaterial3D.new()
+	cloud_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	cloud_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cloud_material.albedo_texture = disc
+	cloud_material.albedo_color = Color(0.16, 0.2, 0.28, 0.42)
+	cloud_material.disable_receive_shadows = true
+	for i in 3:
+		var shade := MeshInstance3D.new()
+		shade.name = "CloudShade%d" % i
+		var shade_quad := QuadMesh.new()
+		shade_quad.size = Vector2(30 + i * 6.0, 15 + i * 2.5)
+		shade_quad.material = cloud_material
+		shade.mesh = shade_quad
+		shade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		shade.rotation_degrees = Vector3(-90, 0, 15 * i)
+		shade.position = Vector3(-30 + i * 22.0, 0.45 + i * 0.12, -8 + i * 7.0)
+		shade.visible = not night
+		scenery.add_child(shade)
+		clouds.append(shade)
+
+
+func _setup_roads() -> void:
+	add_child(road_layer)
+	var dirt := StandardMaterial3D.new()
+	dirt.albedo_texture = UI.soft_disc_texture()
+	dirt.vertex_color_use_as_albedo = true
+	dirt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	dirt.cull_mode = BaseMaterial3D.CULL_DISABLED
+	dirt.roughness = 1.0
+	dirt.render_priority = 1
+	road_dirt.material_override = dirt
+	road_layer.add_child(road_dirt)
+	var cobble := StandardMaterial3D.new()
+	cobble.albedo_texture = UI.cobble_texture()
+	cobble.vertex_color_use_as_albedo = true
+	cobble.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	cobble.cull_mode = BaseMaterial3D.CULL_DISABLED
+	cobble.roughness = 0.95
+	cobble.render_priority = 2
+	road_stone.material_override = cobble
+	road_layer.add_child(road_stone)
+
+
+# Two cached meshes, rebuilt only when the living system changes a trail stage.
+func _update_roads() -> void:
+	if road_revision == sim.living.revision:
+		return
+	road_revision = sim.living.revision
+	var dirt := SurfaceTool.new()
+	dirt.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var cobble := SurfaceTool.new()
+	cobble.begin(Mesh.PRIMITIVE_TRIANGLES)
+	road_cells = 0
+	var wet: float = 1.0 - 0.38 * rain_level
+	for id: Variant in sim.living.cells.keys():
+		if road_cells >= ROAD_LIMIT:
+			break
+		road_cells += 1
+		var parts: PackedStringArray = str(id).split(",")
+		if parts.size() != 2:
+			continue
+		var tile := Vector2i(int(parts[0]), int(parts[1]))
+		var centre: Vector3 = world_position(Vector2(tile) + Vector2.ONE * 0.5, 0.02)
+		var cell: Dictionary = sim.living.cells[id]
+		var wear: float = clampf(float(cell.get("wear", 0.0)), 0.0, 1.0)
+		if bool(cell.get("stone", false)):
+			_road_quad(cobble, centre + Vector3(0, 0.014, 0), Color(0.78 * wet, 0.79 * wet, 0.78 * wet, 1.0))
+			continue
+		var faint: float = maxf(sim.living.faint_threshold(), 0.0001)
+		var strength: float = clampf(wear / faint, 0.0, 1.0)
+		var alpha: float = (0.16 + 0.6 * clampf(wear * 1.15, 0.0, 1.0)) * (0.45 + 0.55 * strength)
+		_road_quad(dirt, centre, Color(0.45 * wet, 0.39 * wet, 0.3 * wet, alpha))
+	road_dirt.mesh = dirt.commit()
+	road_stone.mesh = cobble.commit()
+
+
+func _lighting() -> void:
+	var world := WorldEnvironment.new()
+	world.environment = environment
+	environment.background_mode = Environment.BG_COLOR
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	environment.adjustment_enabled = true
+	environment.adjustment_saturation = 1.07
+	environment.adjustment_contrast = 1.05
+	add_child(world)
+	sun.rotation_degrees = Vector3(-58, -35, 0)
+	sun.shadow_enabled = shadows_on
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+	sun.directional_shadow_max_distance = 48
+	sun.shadow_bias = 0.03
+	sun.shadow_blur = 2.0
+	sun.shadow_opacity = 0.92
+	add_child(sun)
+	fill.rotation_degrees = Vector3(-14, 95, 0)
+	fill.light_color = Color("8fb4e0")
+	fill.light_energy = 0.28
+	fill.shadow_enabled = false
+	add_child(fill)
+	_apply_lighting()
+
+
+# Ceiling: fixed 8-minute loop, night-heavy for the Manor mood. Dawn and
+# dusk are ~30s smooth blends, not cuts.
+func _day_blend() -> float:
+	var pos: float = fmod(sim.elapsed + cycle_offset, DAY_LENGTH) / DAY_LENGTH
+	if pos < 0.55 or pos >= 0.975:
+		return 0.0
+	if pos < 0.625:
+		return smoothstep(0.55, 0.625, pos)
+	if pos < 0.925:
+		return 1.0
+	return 1.0 - smoothstep(0.925, 0.975, pos)
+
+
+func _apply_lighting() -> void:
+	var b: float = clampf(day_blend, 0.0, 1.0)
+	environment.background_color = Color("0c172b").lerp(Color("6fa8d8"), b)
+	environment.ambient_light_color = Color("a8a9c2").lerp(Color("f2ecd8"), b)
+	environment.ambient_light_energy = lerpf(0.4, 0.68, b)
+	environment.fog_enabled = true
+	environment.fog_light_color = Color("232948").lerp(Color("b8d2e8"), b)
+	environment.fog_density = lerpf(0.0045, 0.0016, b)
+	environment.fog_sky_affect = lerpf(0.0, 1.0, b)
+	sun.light_color = Color("ffb377").lerp(Color("ffedd0"), b)
+	sun.light_energy = lerpf(0.62, 1.18, b)
+	sun_elev = lerpf(-58.0, -48.0, b) + sin(b * PI) * 20.0
+	fill.light_energy = lerpf(0.28, 0.36, b)
+	if rain_level > 0.0:
+		environment.ambient_light_energy *= 1.0 - 0.28 * rain_level
+		sun.light_energy *= 1.0 - 0.45 * rain_level
+		environment.fog_density += 0.003 * rain_level
+		environment.fog_light_color = environment.fog_light_color.lerp(Color("5c6b7a"), 0.35 * rain_level)
+	var dark: bool = b < 0.5
+	if is_instance_valid(fireflies):
+		fireflies.visible = dark and not battery_saver
+	if is_instance_valid(mist):
+		mist.visible = (dark or rain_level > 0.35) and not battery_saver
+	if is_instance_valid(stars):
+		stars.visible = dark
+	if is_instance_valid(moon):
+		moon.visible = dark
+		if moon.has_meta("halo") and is_instance_valid(moon.get_meta("halo")):
+			(moon.get_meta("halo") as MeshInstance3D).visible = dark
+	if is_instance_valid(motes):
+		motes.visible = not dark
+	for shade in clouds:
+		if is_instance_valid(shade):
+			shade.visible = not dark
+	if wind.stream != null:
+		wind.volume_db = lerpf(-26.0, -31.0, b)
+	_update_light_pool()
+
+
+# Particle budget (phone-friendly): streaks 500/200, fireflies 70/28,
+# mist 22/8 (+14 wet boost), motes 26/14, smoke capped at 8 buildings,
+# transient poofs/projectiles capped at 24 nodes, pond + rain rings loop.
+func _tune_for_device() -> void:
+	device_tuned = true
+	if not (low_power or battery_saver or OS.has_feature("mobile") or OS.has_feature("web_android") or OS.has_feature("web_ios")):
+		return
+	var caps: Array = [[fireflies, 28], [mist, 8], [rain, 200], [motes, 14]]
+	for entry: Array in caps:
+		var emitter: CPUParticles3D = entry[0]
+		if is_instance_valid(emitter):
+			emitter.amount = mini(emitter.amount, int(entry[1]))
+	if is_instance_valid(mist):
+		mist_base = mist.amount
+
+
+func _update_weather(delta: float) -> void:
+	if not device_tuned:
+		_tune_for_device()
+	if not is_instance_valid(rain):
+		return
+	rain_clock -= delta
+	if rain_clock <= 0.0:
+		if rain_target > 0.0:
+			rain_target = 0.0
+			rain_clock = randf_range(110.0, 220.0)
+		else:
+			rain_target = randf_range(0.55, 1.0)
+			rain_clock = randf_range(45.0, 90.0)
+	var previous: float = rain_level
+	rain_level = move_toward(rain_level, rain_target, delta / 8.0)
+	if absf(rain_level - previous) > 0.0001:
+		_rain_changed()
+
+
+func _rain_changed() -> void:
+	var active: bool = rain_level > 0.02
+	rain.emitting = active
+	rain.visible = active
+	rain_material.albedo_color = Color(0.75, 0.85, 1.0, clampf(rain_level, 0.0, 1.0) * 0.55)
+	if is_instance_valid(mist):
+		mist.amount = mist_base + int(14.0 * rain_level)
+	if not ground_parts.is_empty() and is_instance_valid(ground_parts[0]):
+		(ground_parts[0].material_override as StandardMaterial3D).albedo_color = Color("4d6038").darkened(0.38 * rain_level)
+	for ripple in rain_rings:
+		if is_instance_valid(ripple):
+			ripple.visible = rain_level > 0.35
+	road_revision = sim.living.revision - 1
+	_apply_lighting()
+
+
+func _flicker_lamps() -> void:
+	var t: float = Time.get_ticks_msec() / 1000.0
+	# Alarm braziers: lamps burn hotter and faster while horns sound.
+	var alarm: float = 1.3 if (sim.raid_active or sim.raid_warning) else 1.0
+	var tempo: float = 11.0 if (sim.raid_active or sim.raid_warning) else 6.3
+	for id in building_views:
+		var lamp: OmniLight3D = building_views[id].get("lamp")
+		if is_instance_valid(lamp) and lamp.visible:
+			var phase: float = float(id) * 1.7
+			lamp.light_energy = 1.45 * alarm * (0.92 + 0.05 * sin(t * tempo + phase) + 0.03 * sin(t * 13.1 + phase * 2.3))
+			var flicker_glow: MeshInstance3D = building_views[id].get("glow")
+			if is_instance_valid(flicker_glow) and flicker_glow.visible:
+				flicker_glow.scale = Vector3.ONE * (1.0 + 0.06 * sin(t * 6.3 + phase))
+
+
+func _update_light_pool() -> void:
+	# Aggressive opt: max 6 nearest lamps visible, rest off. gl_compatibility safe.
+	var scored: Array = []
+	for view: Dictionary in building_views.values():
+		var lamp: OmniLight3D = view.get("lamp")
+		var root: Node3D = view.get("root")
+		if not is_instance_valid(lamp) or not is_instance_valid(root):
+			continue
+		if not night:
+			lamp.visible = false
+			var day_glow: MeshInstance3D = view.get("glow")
+			if is_instance_valid(day_glow):
+				day_glow.visible = false
+			continue
+		scored.append([target.distance_squared_to(root.global_position), lamp, view.get("glow")])
+	scored.sort_custom(func(a, b): return a[0] < b[0])
+	for i in scored.size():
+		var on: bool = i < 6
+		(scored[i][1] as OmniLight3D).visible = on
+		var pool_glow: MeshInstance3D = scored[i][2]
+		if is_instance_valid(pool_glow):
+			pool_glow.visible = on
+
+
+func _camera_update() -> void:
+	var bounds: Rect2i = sim.territories.current_playable_bounds()
+	target.x = clampf(target.x, MAP_ORIGIN.x + bounds.position.x * TILE, MAP_ORIGIN.x + bounds.end.x * TILE)
+	target.z = clampf(target.z, MAP_ORIGIN.z + bounds.position.y * TILE, MAP_ORIGIN.z + bounds.end.y * TILE)
+	var size: Vector2 = get_viewport().get_visible_rect().size
+	var ratio: float = size.x / maxf(size.y, 1)
+	camera.size = zoom * maxf(1, 0.95 / ratio)
+	camera.position = target + Vector3(sin(yaw) * cos(tilt), sin(tilt), cos(yaw) * cos(tilt)) * 60
+	camera.look_at(target)
+	# Bunny-judged yaw-follow: shadows fall away from viewer, offset 35deg right.
+	# Elevation arcs with the cycle: high moon, low dramatic dawn/dusk sun.
+	sun.rotation_degrees = Vector3(sun_elev, rad_to_deg(yaw) - 35.0, 0.0)
+	fill.rotation_degrees = Vector3(-14.0, rad_to_deg(yaw) + 95.0, 0.0)
+
+
+func _road_quad(tool: SurfaceTool, centre: Vector3, colour: Color) -> void:
+	var half: float = TILE * 0.5 + 0.18
+	var offsets := [Vector3(-half, 0, -half), Vector3(half, 0, -half), Vector3(half, 0, half),
+		Vector3(-half, 0, -half), Vector3(half, 0, half), Vector3(-half, 0, half)]
+	var uvs := [Vector2(0, 0), Vector2(1, 0), Vector2(1, 1), Vector2(0, 0), Vector2(1, 1), Vector2(0, 1)]
+	for index in offsets.size():
+		tool.set_normal(Vector3.UP)
+		tool.set_color(colour)
+		tool.set_uv(uvs[index])
+		tool.add_vertex(centre + offsets[index])
+
+
+func _asset_exists(asset_key: String) -> bool:
+	return catalog.has(asset_key) and ResourceLoader.exists("res://art/%s/%s.glb" % [asset_key, asset_key])
+
+
+# Fake contact AO: one soft dark disc per footprint, meshes cached by size.
+# Sells "finished game" grounding where real shadows soften or are off.
+func _ao_disc(foot: float) -> MeshInstance3D:
+	if not ao_cache.has(foot):
+		var mat := StandardMaterial3D.new()
+		mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		mat.albedo_texture = UI.soft_disc_texture()
+		mat.albedo_color = Color(0.03, 0.05, 0.03, 0.42)
+		mat.disable_receive_shadows = true
+		var quad := QuadMesh.new()
+		quad.size = Vector2(foot, foot)
+		quad.material = mat
+		ao_cache[foot] = quad
+	var disc := MeshInstance3D.new()
+	disc.mesh = ao_cache[foot]
+	disc.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	disc.rotation_degrees = Vector3(-90, 0, 0)
+	disc.position = Vector3(0, 0.035, 0)
+	return disc
+
+
+# No stone_quarry GLB has been exported, so the quarry adapts the mine model.
+# Further types without exports resolve through MODEL_COUSINS instead.
+# Every returned key is a real exported asset.
+func model_asset(type_name: String, tier: int) -> String:
+	var stem: String = MODEL_COUSINS.get(type_name, type_name)
+	var key: String = "%s_t%d" % [stem, tier]
+	if _asset_exists(key):
+		return key
+	var base: String = "%s_t1" % stem
+	if base != key and _asset_exists(base):
+		return base
+	return "mine_t1" if _asset_exists("mine_t1") else key
+
+
+func thumbnail_asset(type_name: String) -> String:
+	return model_asset(type_name, 1)
+
+
+func _model(asset_name: String) -> Node3D:
+	if not models.has(asset_name):
+		if models.size() >= MODEL_LIMIT:
+			models.clear()
+		var path: String = "res://art/%s/%s.glb" % [asset_name, asset_name]
+		models[asset_name] = load(path) if ResourceLoader.exists(path) else null
+	var scene: Variant = models[asset_name]
+	if not scene is PackedScene:
+		return Node3D.new()
+	return (scene as PackedScene).instantiate() as Node3D
+
+
+func _model_factory(asset_key: String) -> Node3D:
+	var holder := Node3D.new()
+	var model: Node3D = _model(asset_key)
+	holder.add_child(model)
+	if catalog.has(asset_key):
+		var dims: Array = catalog[asset_key]["dimensions_m"]
+		var extent: float = maxf(float(dims[0]), float(dims[2]))
+		if extent > 0.001:
+			model.scale = Vector3.ONE * (2.0 / extent)
+	return holder
+
+
+func _apply_thumbnail(asset_key: String) -> void:
+	var texture: Texture2D = ui.cache.get(asset_key)
+	if texture == null:
+		return
+	for type_name: Variant in build_cards.keys():
+		if is_instance_valid(build_cards[type_name]) and thumbnail_asset(str(type_name)) == asset_key:
+			build_cards[type_name].icon = texture
+
+
+func _building_asset(b: Dictionary) -> String:
+	return model_asset("manor_hall" if b["type"] == "hall" else str(b["type"]), int(b["tier"]))
+
+
+func _rebuild_buildings() -> void:
+	details.smoke_count = 0
+	for child in building_layer.get_children():
+		building_layer.remove_child(child)
+		child.queue_free()
+	building_views.clear()
+	for b: Dictionary in sim.buildings:
+		var key: String = _building_asset(b)
+		var root_node := Node3D.new()
+		building_layer.add_child(root_node)
+		root_node.position = world_position(sim.center(b))
+		var model: Node3D = _model(key)
+		root_node.add_child(model)
+		var dims: Array = catalog[key]["dimensions_m"] if catalog.has(key) else [2.0, 2.0, 2.0]
+		var factor: float = minf(1.6, (float(b["size"]) * TILE - 0.15) / maxf(float(dims[0]), float(dims[2])))
+		model.scale = Vector3.ONE * factor
+		var label := Label3D.new()
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		label.font_size = 30
+		label.pixel_size = 0.012
+		label.outline_size = 7
+		label.modulate = GOLD
+		label.position.y = float(dims[1]) * factor + 0.5
+		root_node.add_child(label)
+		var lamp: OmniLight3D
+		var glow: MeshInstance3D
+		if b["type"] in ["hall", "cottage", "barracks", "tower", "archer_tower", "gate", "storehouse", "bathhouse"]:
+			lamp = OmniLight3D.new()
+			lamp.position = Vector3(0, 1.1, float(b["size"]) * 0.65)
+			lamp.light_color = Color("ffc474")
+			lamp.light_energy = 1.15
+			lamp.omni_range = 3.6
+			lamp.visible = night
+			root_node.add_child(lamp)
+			var glow_material := StandardMaterial3D.new()
+			glow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+			glow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			glow_material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+			glow_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+			glow_material.albedo_texture = UI.soft_disc_texture()
+			glow_material.albedo_color = Color(1.0, 0.72, 0.38, 0.5)
+			glow_material.disable_receive_shadows = true
+			var glow_quad := QuadMesh.new()
+			glow_quad.size = Vector2(1.7, 1.7)
+			glow_quad.material = glow_material
+			glow = MeshInstance3D.new()
+			glow.mesh = glow_quad
+			glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			glow.position = lamp.position
+			glow.visible = night
+			root_node.add_child(glow)
+		building_views[int(b["id"])] = {"root": root_node, "model": model, "label": label, "lamp": lamp, "glow": glow}
+		if b["type"] in ["hall", "cottage", "longhouse", "barracks", "storehouse", "schoolroom", "chapel", "forge", "armory", "workshop", "mill", "bakery", "market", "bathhouse"]:
+			var panes: Array[MeshInstance3D] = []
+			var count: int = 1 if int(b["size"]) == 1 else 2
+			for k in count:
+				var pane_material := StandardMaterial3D.new()
+				pane_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+				pane_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+				pane_material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+				pane_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+				pane_material.albedo_texture = UI.soft_disc_texture()
+				pane_material.albedo_color = Color(1.0, 0.76, 0.42, 0.85)
+				pane_material.disable_receive_shadows = true
+				var pane_quad := QuadMesh.new()
+				pane_quad.size = Vector2(0.34, 0.34)
+				pane_quad.material = pane_material
+				var pane := MeshInstance3D.new()
+				pane.mesh = pane_quad
+				pane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+				var spread: float = 0.0 if count == 1 else (0.45 * float(b["size"]) * (1.0 if k == 0 else -1.0))
+				pane.position = Vector3(spread, 1.0 + 0.25 * float(b["size"]), float(b["size"]) * 0.65 + 0.12)
+				pane.visible = night
+				root_node.add_child(pane)
+				panes.append(pane)
+			building_views[int(b["id"])]["windows"] = panes
+		root_node.add_child(_ao_disc(float(b["size"]) * TILE + 0.9))
+		details.attach(self, b, building_views[int(b["id"])])
+	view_revision = sim.revision
+	_update_marker()
+
+
+func _find_player(node: Node) -> AnimationPlayer:
+	if node is AnimationPlayer:
+		return node
+	for child in node.get_children():
+		var result: AnimationPlayer = _find_player(child)
+		if result != null:
+			return result
+	return null
+
+
+func _find_player_cached(asset_name: String, spawned: Node3D) -> AnimationPlayer:
+	if player_paths.has(asset_name):
+		var cached_path: NodePath = player_paths[asset_name]
+		if cached_path == ^"":
+			return null
+		return spawned.get_node_or_null(cached_path) as AnimationPlayer
+	var player: AnimationPlayer = _find_player(spawned)
+	if player == null:
+		player_paths[asset_name] = ^""
+		return null
+	player_paths[asset_name] = spawned.get_path_to(player)
+	return player
+
+
+func _enemy_asset(u: Dictionary) -> String:
+	var role: String = str(u.get("role", "raider"))
+	if role in ["archer", "bombard"]:
+		return "char_archer"
+	if role in ["breaker", "ram"]:
+		return "char_builder"
+	if role == "scout":
+		return "char_lumberjack"
+	return "char_warrior"
+
+
+func _enemy_scale(role: String) -> float:
+	match role:
+		"scout": return 0.88
+		"breaker": return 1.10
+		"ram": return 1.22
+		"bombard": return 1.08
+	return 1.0
+
+
+func _tint_enemy(node: Node, tint: Color) -> void:
+	# Faction colour + role silhouette are deliberately restrained: readable at
+	# phone zoom without multiplying enemy materials every frame.
+	if node is MeshInstance3D:
+		var mesh: Mesh = (node as MeshInstance3D).mesh
+		if mesh != null:
+			for surface in mesh.get_surface_count():
+				var key := "%d/%d/%s" % [mesh.get_rid().get_id(), surface, tint.to_html(false)]
+				if not tint_cache.has(key):
+					var active: Material = (node as MeshInstance3D).get_active_material(surface)
+					if active == null:
+						continue
+					var tinted: StandardMaterial3D = active.duplicate()
+					tinted.albedo_color = tint
+					tint_cache[key] = tinted
+				(node as MeshInstance3D).set_surface_override_material(surface, tint_cache[key])
+	for child in node.get_children():
+		_tint_enemy(child, tint)
+
+
+func _physical_to_canvas(px: float) -> float:
+	if not touch_mode:
+		return px
+	var win := DisplayServer.window_get_size()
+	var canvas: Vector2 = get_viewport().get_visible_rect().size
+	if win.x <= 0 or win.y <= 0:
+		return px
+	return px * maxf(canvas.x / float(win.x), canvas.y / float(win.y))
+
+
+func _touch_slop() -> float:
+	return _physical_to_canvas(18.0) if touch_mode else 12.0
+
+
+func _selection_radius() -> float:
+	return _physical_to_canvas(30.0) if touch_mode else 18.0
+
+
+func _actor_should_render(at: Vector3) -> bool:
+	var elevated := at + Vector3(0, 0.8, 0)
+	if camera.is_position_behind(elevated):
+		return false
+	var point: Vector2 = camera.unproject_position(elevated)
+	return get_viewport().get_visible_rect().grow(_physical_to_canvas(96.0)).has_point(point)
+
+
+func _update_actors(delta: float) -> void:
+	var present: Dictionary = {}
+	for enemy_group in [false, true]:
+		var group: Array = sim.enemies if enemy_group else sim.units
+		for u: Dictionary in group:
+			var id: int = int(u["id"])
+			if not enemy_group and sim.exploration.offsite(id): continue
+			present[id] = true
+			if not actors.has(id):
+				var asset: String = _enemy_asset(u) if enemy_group else "char_" + str(u["type"])
+				var spawned: Node3D = _model(asset)
+				actor_layer.add_child(spawned)
+				if enemy_group:
+					_tint_enemy(spawned, sim.faction_color(str(u.get("faction", "thornband"))))
+					spawned.scale = Vector3.ONE * _enemy_scale(str(u.get("role", "raider")))
+				actors[id] = {"model": spawned, "player": _find_player_cached(asset, spawned), "clip": "", "previous": Vector3.ZERO}
+				spawned.add_child(_ao_disc(1.4))
+			var record: Dictionary = actors[id]
+			var model: Node3D = record["model"]
+			var destination: Vector3 = world_position(sim.position_of(u))
+			var travel: Vector3 = destination - model.position
+			var requested: String = str(u.get("phase", "idle"))
+			if u["hp"] <= 0:
+				requested = "death"
+			if requested in ["gather", "repair"]:
+				requested = "work"
+			var player: AnimationPlayer = record["player"]
+			if player != null and not player.has_animation(requested):
+				requested = "idle"
+			var onscreen: bool = _actor_should_render(destination)
+			model.visible = onscreen
+			model.position = destination
+			if not onscreen:
+				if player != null:
+					player.speed_scale = 0.0
+				continue
+			# Aim at the job or the struck enemy; walk facing follows real travel only.
+			var facing: Vector3 = Vector3.ZERO
+			if requested in ["work", "attack"]:
+				facing = world_position(sim.facing_target(u)) - model.position
+			elif travel.length_squared() > 0.00001:
+				facing = travel
+			if facing.length_squared() > 0.00001:
+				var wanted: float = atan2(facing.x, facing.z)
+				if delta > 0 and not sim.paused:
+					model.rotation.y = rotate_toward(model.rotation.y, wanted, 9.0 * delta)
+				elif delta <= 0:
+					model.rotation.y = wanted
+			if player != null:
+				if record["clip"] != requested:
+					player.get_animation(requested).loop_mode = Animation.LOOP_NONE if requested == "death" else Animation.LOOP_LINEAR
+					player.play(requested, 0.12)
+					record["clip"] = requested
+				player.speed_scale = 0.0 if sim.paused else 1.0
+	for id in actors.keys():
+		if not present.has(id):
+			actors[id]["model"].queue_free()
+			actors.erase(id)
+	for b: Dictionary in sim.buildings:
+		var view: Dictionary = building_views.get(int(b["id"]), {})
+		if view.is_empty():
+			continue
+		var model: Node3D = view["model"]
+		model.visible = b["hp"] > 0
+		model.scale.y = model.scale.x
+		var label: Label3D = view["label"]
+		var label_text: String = ""
+		if b["hp"] <= 0:
+			label_text = "RUINS / REPAIR"
+		elif b["remaining"] > 0:
+			label_text = "Building / %.0fs" % ceilf(b["remaining"])
+		elif b["reserve"] >= 150 or int(b["id"]) == selected_building:
+			var resource: String = str(sim.building_specs[b["type"]].get("production", ""))
+			label_text = ("+%d %s" % [int(b["reserve"]), resource.capitalize()]) if not resource.is_empty() and resource != "<null>" else ""
+		if str(view.get("label_text", "###")) != label_text:
+			label.text = label_text
+			view["label_text"] = label_text
+	_update_marker()
+
+
+func _setup_marker() -> void:
+	# Selected-only ring: shared 16-gon annulus, fill 0.28 + rim 0.85, y 0.03.
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var segs: int = 16
+	var r_fill_in: float = 0.80
+	var r_rim_in: float = 0.88
+	var r_out: float = 1.0
+	var fill_col := Color(0.82, 0.90, 1.0, 0.28)
+	var rim_col := Color(1.0, 0.84, 0.48, 0.85)
+	for i in segs:
+		var a0: float = TAU * float(i) / float(segs)
+		var a1: float = TAU * float(i + 1) / float(segs)
+		for quad in [[r_fill_in, r_rim_in, fill_col], [r_rim_in, r_out, rim_col]]:
+			var pts := [
+				Vector2(quad[0], a0), Vector2(quad[1], a0), Vector2(quad[1], a1),
+				Vector2(quad[0], a0), Vector2(quad[1], a1), Vector2(quad[0], a1)]
+			for v in pts:
+				st.set_color(quad[2])
+				st.set_normal(Vector3.UP)
+				st.add_vertex(Vector3(cos(v.y) * v.x, 0.03, sin(v.y) * v.x))
+	selection_marker.mesh = st.commit()
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.vertex_color_use_as_albedo = true
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.render_priority = 1
+	material.disable_receive_shadows = true
+	selection_marker.material_override = material
+	selection_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(selection_marker)
+	selection_marker.visible = false
+	wall_row_marker.multimesh = MultiMesh.new()
+	wall_row_marker.multimesh.transform_format = MultiMesh.TRANSFORM_3D
+	wall_row_marker.multimesh.mesh = selection_marker.mesh
+	wall_row_marker.material_override = material
+	wall_row_marker.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	add_child(wall_row_marker)
+	wall_row_marker.visible = false
+
+
+func tier_roof_color(family_hue: float, family_sat: float, tier: int) -> Color:
+	var t: int = clampi(tier, 1, 6)
+	var v: float = 0.18 + 0.114 * float(t - 1)
+	return Color.from_hsv(fposmod(family_hue, 1.0), clampf(family_sat, 0.0, 1.0), clampf(v, 0.0, 1.0))
+
+
+func tier_trim_color(family_hue: float, family_sat: float, tier: int) -> Color:
+	if tier >= 4:
+		return Color("e8b64c")
+	var c: Color = tier_roof_color(family_hue, family_sat, tier)
+	return Color.from_hsv(c.h, c.s, c.v * 0.55)
+
+
+func _update_marker() -> void:
+	wall_row_marker.visible = panel == "wall_row_upgrade" and not wall_row_preview.is_empty()
+	var b: Dictionary = sim.get_building(selected_building)
+	var u: Dictionary = sim.get_unit(selected_unit)
+	if not u.is_empty() and sim.exploration.offsite(selected_unit): u = {}
+	selection_marker.visible = not b.is_empty() or not u.is_empty()
+	if not b.is_empty():
+		selection_marker.position = world_position(sim.center(b), 0.035)
+		selection_marker.scale = Vector3(float(b["size"]), 1, float(b["size"]))
+	elif not u.is_empty():
+		selection_marker.position = world_position(sim.position_of(u), 0.035)
+		selection_marker.scale = Vector3(0.5, 1, 0.5)
+
+
+func _button(text: String, action: Callable, parent: Node) -> Button:
+	return ui.button(text, action, parent)
+
+
+func _paint_primary(node: Button, accent: Color) -> void:
+	node.add_theme_stylebox_override("normal", ui.style(accent.darkened(0.62), accent))
+	node.add_theme_stylebox_override("hover", ui.style(accent.darkened(0.42), accent.lightened(0.15)))
+	node.add_theme_stylebox_override("pressed", ui.style(accent.darkened(0.76), accent))
+	node.custom_minimum_size = Vector2(0, 64.0)
+	node.add_theme_font_size_override("font_size", 19)
+	node.add_theme_color_override("font_color", UI.PAPER)
+
+
+func _paint_ring(node: Button, accent: Color, d: float) -> void:
+	# Floating hero disc: AA-safe radius (not d/2), soft lift shadow.
+	var r: int = clampi(int(d * 0.5) - 10, 8, int(d * 0.5) - 1)
+	node.custom_minimum_size = Vector2(d, d)
+	node.focus_mode = Control.FOCUS_NONE
+	node.add_theme_font_size_override("font_size", 19 if d >= 72.0 else 15)
+	node.add_theme_color_override("font_color", UI.PAPER)
+	node.add_theme_color_override("font_hover_color", UI.PAPER)
+	for state in ["normal", "hover", "pressed"]:
+		var box := StyleBoxFlat.new()
+		var fill_col: Color = accent.darkened(0.62)
+		if state == "hover":
+			fill_col = accent.darkened(0.42)
+		elif state == "pressed":
+			fill_col = accent.darkened(0.76)
+		box.bg_color = Color(fill_col, 0.97)
+		box.border_color = accent.lightened(0.15) if state != "normal" else accent
+		box.set_border_width_all(2)
+		box.set_corner_radius_all(r)
+		box.shadow_size = 6 if d >= 72.0 else 3
+		box.shadow_color = Color(0, 0, 0, 0.35)
+		box.shadow_offset = Vector2(0, 2)
+		box.set_content_margin_all(4)
+		node.add_theme_stylebox_override(state, box)
+
+
+func _action_button(text: String, action: Callable, parent: Node) -> Button:
+	var made: Button = _button(text, action, parent)
+	made.custom_minimum_size = Vector2(0, 56.0)
+	made.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	return made
+
+
+func _build_more_sheet(root_control: Control) -> void:
+	# All secondary actions live here now; selection callbacks read
+	# selected_building live, so reparenting changes nothing.
+	more_sheet.add_theme_stylebox_override("panel", ui.style(UI.NAVY, UI.EDGE))
+	root_control.add_child(more_sheet)
+	var mv := VBoxContainer.new()
+	mv.add_theme_constant_override("separation", 8)
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	more_sheet.add_child(scroll)
+	mv.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(mv)
+	ui.heading("ACTIONS", mv)
+	ui.rule(mv)
+	var command_head := Label.new()
+	command_head.text = "COMMAND"
+	command_head.add_theme_font_size_override("font_size", 12)
+	command_head.add_theme_color_override("font_color", UI.BRASS_SOFT)
+	mv.add_child(command_head)
+	var command_grid := GridContainer.new()
+	command_grid.columns = 3
+	command_grid.add_theme_constant_override("h_separation", 8)
+	command_grid.add_theme_constant_override("v_separation", 8)
+	mv.add_child(command_grid)
+	more_pave_button = _action_button("Pave Roads", _toggle_pave, command_grid)
+	collect_button = _action_button("Collect", _collect_selected, command_grid)
+	upgrade_button = _action_button("Upgrade", _upgrade_selected, command_grid)
+	row_upgrade_button = _action_button("Upgrade Row", _upgrade_wall_row, command_grid)
+	move_button = _action_button("Move", _move_selected, command_grid)
+	repair_button = _action_button("Repair", _repair_selected, command_grid)
+	workers_button = _action_button("People", _open_workers, command_grid)
+	var campaign_head := Label.new()
+	campaign_head.text = "CAMPAIGN"
+	campaign_head.add_theme_font_size_override("font_size", 12)
+	campaign_head.add_theme_color_override("font_color", UI.BRASS_SOFT)
+	mv.add_child(campaign_head)
+	var campaign_grid := GridContainer.new()
+	campaign_grid.columns = 3
+	campaign_grid.add_theme_constant_override("h_separation", 8)
+	campaign_grid.add_theme_constant_override("v_separation", 8)
+	mv.add_child(campaign_grid)
+	more_chronicle_button = _action_button("Chronicle", _open_panel.bind("quests"), campaign_grid)
+	more_tech_button = _action_button("Chart", _open_panel.bind("tech"), campaign_grid)
+	more_frontier_button = _action_button("Frontier", _open_panel.bind("frontier"), campaign_grid)
+	more_board_button = _action_button("Manor Board", _open_panel.bind("board"), campaign_grid)
+	more_doctrine_button = _action_button("Doctrine", _open_panel.bind("doctrine"), campaign_grid)
+	_action_button("Last Defense", _open_panel.bind("raid_report"), campaign_grid)
+	var system_head := Label.new()
+	system_head.text = "VIEW & SYSTEM"
+	system_head.add_theme_font_size_override("font_size", 12)
+	system_head.add_theme_color_override("font_color", UI.BRASS_SOFT)
+	mv.add_child(system_head)
+	var system_grid := GridContainer.new()
+	system_grid.columns = 3
+	system_grid.add_theme_constant_override("h_separation", 8)
+	system_grid.add_theme_constant_override("v_separation", 8)
+	mv.add_child(system_grid)
+	_action_button("⟲ Orbit", _orbit_left, system_grid)
+	_action_button("⟳ Orbit", _orbit_right, system_grid)
+	_action_button("Pause / Save", _open_pause, system_grid)
+	_action_button("Close", _toggle_more, system_grid)
+	_action_button("Mentor", _open_panel.bind("mentor"), system_grid)
+	_action_button("Village Life", _open_panel.bind("needs"), system_grid)
+	more_sheet.hide()
+
+
+func _toggle_more() -> void:
+	_close_panel()
+	more_sheet.visible = not more_sheet.visible
+	_paint_more()
+	_layout_ui()
+
+
+func _paint_more() -> void:
+	if more_button == null or not is_instance_valid(more_button):
+		return
+	_paint_ring(more_button, UI.GOLD if more_sheet.visible else UI.SLATE, 56.0)
+
+
+func _label(text: String, parent: Node, large: bool = false) -> Label:
+	return ui.heading(text, parent) if large else ui.body(text, parent)
+
+
+func _ui() -> void:
+	var canvas := CanvasLayer.new()
+	add_child(canvas)
+	var root_control := Control.new()
+	hud_root = root_control
+	root_control.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	root_control.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	canvas.add_child(root_control)
+	root_control.theme = ui.theme()
+	for label in [hud, raid_hud, quest_label, research_label]:
+		label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	root_control.add_child(left_dock)
+	left_dock.add_theme_stylebox_override("panel", ui.panel_box())
+	left_content.add_theme_constant_override("separation", 6)
+	left_dock.add_child(left_content)
+	title_label = Label.new()
+	title_label.text = "MIDNIGHT MANOR II"
+	title_label.add_theme_font_size_override("font_size", 13)
+	title_label.add_theme_color_override("font_color", UI.BRASS)
+	left_content.add_child(title_label)
+	ui.rule(left_content)
+	var crest_row := HBoxContainer.new()
+	crest_row.add_theme_constant_override("separation", 6)
+	left_content.add_child(crest_row)
+	crest_label = ui.crest("I", crest_row, "gold", 15)
+	crest_label.tooltip_text = "Settlement crest and act"
+	pop_label = Label.new()
+	pop_label.add_theme_font_size_override("font_size", 13)
+	pop_label.add_theme_color_override("font_color", UI.PAPER)
+	crest_row.add_child(pop_label)
+	hud.add_theme_font_size_override("font_size", 14)
+	left_content.add_child(hud)
+	needs_label = ui.body(sim.needs.summary(sim), left_content, 12)
+	level_bar = ui.bar(0, 1, left_content)
+	quest_label.add_theme_color_override("font_color", GOLD)
+	left_content.add_child(quest_label)
+	path_button = ui.command_button("Chronicle", _open_panel.bind("quests"), left_content, 28.0)
+	path_button.add_theme_font_size_override("font_size", 12)
+	horn_label = raid_hud
+	left_content.add_child(raid_hud)
+	research_button = ui.command_button("Chart", _open_panel.bind("tech"), left_content, 28)
+	research_button.add_theme_font_size_override("font_size", 12)
+	research_label.add_theme_font_size_override("font_size", 13)
+	left_content.add_child(research_label)
+	left_content.add_child(research_list)
+	research_list.hide()
+	for id: Variant in sim.living.config["research"]["nodes"]:
+		var node: Dictionary = sim.living.config["research"]["nodes"][id]
+		var button: Button = ui.button(str(node["name"]), _begin_research.bind(str(id)), research_list, 30.0)
+		button.tooltip_text = str(node["description"])
+		research_buttons[str(id)] = button
+	root_control.add_child(resource_stack)
+	resource_stack.add_theme_stylebox_override("panel", ui.panel_box())
+	var stack := VBoxContainer.new()
+	stack.add_theme_constant_override("separation", 4)
+	resource_stack.add_child(stack)
+	for resource: String in ["wood", "food", "gold", "lumber", "stone"]:
+		var row := ui.resource_row(stack, "", RESOURCE_GLYPHS.get(resource, "*"))
+		resource_rows[resource] = row["value"]
+		resource_bars[resource] = row["bar"]
+	root_control.add_child(bottom)
+	bottom.set_anchors_preset(Control.PRESET_BOTTOM_WIDE)
+	bottom.offset_left = 16
+	bottom.offset_right = -16
+	bottom.add_theme_stylebox_override("panel", ui.notice_box())
+	bottom.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var dock := VBoxContainer.new()
+	dock.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	dock.add_theme_constant_override("separation", 10)
+	bottom.add_child(dock)
+	var notice_wrap := HBoxContainer.new()
+	notice_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	notice_wrap.add_theme_constant_override("separation", 6)
+	dock.add_child(notice_wrap)
+	var notice_tick := ColorRect.new()
+	notice_tick.color = UI.BRASS
+	notice_tick.custom_minimum_size = Vector2(3, 0)
+	notice_tick.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	notice_tick.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	notice_wrap.add_child(notice_tick)
+	toast.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast.add_theme_stylebox_override("panel", ui.notice_box())
+	toast.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	toast_label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	toast_label.clip_text = true
+	toast_label.max_lines_visible = 1
+	toast_label.custom_minimum_size = Vector2(0, 24)
+	toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+	toast_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	toast_label.add_theme_font_size_override("font_size", 12)
+	toast_label.add_theme_color_override("font_color", UI.PAPER)
+	toast_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	toast_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	toast.add_child(toast_label)
+	notice_wrap.add_child(toast)
+	root_control.add_child(banner_panel)
+	banner_panel.add_theme_stylebox_override("panel", ui.panel_box(true))
+	banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	banner_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	banner_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	banner_row.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	banner_row.add_theme_constant_override("separation", 8)
+	banner_panel.add_child(banner_row)
+	story_banner = ui.portrait_medallion("", banner_row, 38.0)
+	story_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	story_banner.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	story_banner.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	banner_label = Label.new()
+	banner_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	banner_label.clip_text = true
+	banner_label.max_lines_visible = 3
+	banner_label.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	banner_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	banner_label.add_theme_font_size_override("font_size", 13)
+	banner_label.add_theme_color_override("font_color", UI.PARCHMENT_INK)
+	banner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	banner_row.add_child(banner_label)
+	banner_panel.modulate = Color(1, 1, 1, 0)
+	banner_panel.hide()
+	combat_banner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	combat_banner.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	combat_banner.add_theme_font_size_override("font_size", 28)
+	combat_banner.add_theme_color_override("font_color", UI.GOLD)
+	combat_banner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	combat_banner.hide()
+	root_control.add_child(combat_banner)
+	nav = HBoxContainer.new()
+	nav.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	nav.add_theme_constant_override("separation", 12)
+	dock.add_child(nav)
+	nav_attack = ui.command_button("Horn", _test_raid, nav, 84.0)
+	_paint_ring(nav_attack, UI.BLOOD, 84.0)
+	var spacer_left := Control.new()
+	spacer_left.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	spacer_left.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nav.add_child(spacer_left)
+	more_button = ui.command_button("···", _toggle_more, nav, 56.0)
+	_paint_ring(more_button, UI.SLATE, 56.0)
+	more_button.tooltip_text = "More actions"
+	collect_all_button = ui.command_button("Collect", _collect_all, nav, 56.0)
+	_paint_ring(collect_all_button, UI.SLATE, 56.0)
+	collect_all_button.add_theme_font_size_override("font_size", 13)
+	collect_all_button.tooltip_text = "Collect from every workplace"
+	repair_all_button = ui.command_button("Repair", _repair_all, nav, 56.0)
+	_paint_ring(repair_all_button, UI.SLATE, 56.0)
+	repair_all_button.add_theme_font_size_override("font_size", 13)
+	repair_all_button.tooltip_text = "Repair every damaged structure"
+	var spacer_right := Control.new()
+	spacer_right.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	spacer_right.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	nav.add_child(spacer_right)
+	nav_shop = ui.command_button("Build", _shop_pressed, nav, 84.0)
+	_paint_ring(nav_shop, UI.GOLD, 84.0)
+	nav_shop.tooltip_text = "Raise new structures"
+	_build_more_sheet(root_control)
+	root_control.add_child(sidebar)
+	alarm_pulse.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	alarm_pulse.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	alarm_pulse.color = Color(0.5, 0.05, 0.08, 0.0)
+	root_control.add_child(alarm_pulse)
+	var side_scroll := ScrollContainer.new()
+	side_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	sidebar.add_child(side_scroll)
+	side_content.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	side_scroll.add_child(side_content)
+	sidebar.hide()
+	root_control.add_child(placement_box)
+	placement_box.add_theme_stylebox_override("panel", ui.panel_box())
+	var placement := VBoxContainer.new()
+	placement_box.add_child(placement)
+	placement_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	placement.add_child(placement_label)
+	var actions := HBoxContainer.new()
+	actions.add_theme_constant_override("separation", 8)
+	placement.add_child(actions)
+	confirm_button = ui.gold_button("Confirm Build", _confirm_placement, actions, 44.0)
+	confirm_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var cancel_button := ui.command_button("Cancel", _cancel_placement, actions, 44.0)
+	cancel_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	placement_box.hide()
+	root_control.add_child(welcome)
+	message.hide()
+	root_control.add_child(message)
+	root_control.add_child(reset_dialog)
+	reset_dialog.title = "Begin a new manor?"
+	reset_dialog.dialog_text = "This starts a new village. A recovery archive of this village is kept separately from rotating autosaves."
+	reset_dialog.ok_button_text = "Start New Village"
+	reset_dialog.confirmed.connect(_confirm_new_game)
+	reset_dialog.canceled.connect(_cancel_new_game)
+	welcome.add_theme_stylebox_override("panel", ui.panel_box())
+	var intro := VBoxContainer.new()
+	intro.add_theme_constant_override("separation", 8)
+	welcome.add_child(intro)
+	ui.heading("THE MANOR STANDS", intro)
+	ui.rule(intro)
+	ui.body("Build your village beneath the moon.\nGather, grow, and hold the walls.", intro)
+	ui.body("Drag to pan. Pinch or scroll to zoom.\nTap a building for its actions. Confirm previews to build.", intro)
+	welcome_help = ui.body("", intro)
+	_refresh_input_copy()
+	ui.body("Your current Chronicle objective stays visible while you play. Builds never spend resources until you confirm.", intro, 12)
+	ui.body("Local saves / no offline progress", intro, 12)
+	var enter_button := ui.gold_button("Continue Village" if sim.elapsed > 0.0 else "Enter Village", _enter_village, intro, 48.0)
+	enter_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	mentor_button = ui.command_button("Mentor: On" if mentor_enabled else "Mentor: Off", _toggle_mentor, intro)
+	mentor_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var reset_button := ui.command_button("New Game...", _request_new_game, intro)
+	reset_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	reset_button.disabled = save_blocked
+
+
+func _research_cost(node: Dictionary) -> String:
+	return "%s + %d Insight" % [_cost_text(node["cost"]), int(node["insight"])]
+
+
+func _toggle_research() -> void:
+	research_list.visible = not research_list.visible
+	_layout_ui()
+
+
+func _input_verb() -> String:
+	return "Tap" if touch_mode else "Click"
+
+
+func _refresh_input_copy() -> void:
+	if welcome_help == null or not is_instance_valid(welcome_help):
+		return
+	if touch_mode:
+		welcome_help.text = "One finger: tap to select or drag to pan.\nTwo fingers: pinch to zoom, move to pan, twist to orbit.\nSelect a fighter, then tap open ground to give orders."
+	else:
+		welcome_help.text = "Left-drag to pan / wheel to zoom / right-drag or Q-E to orbit.\nClick buildings or villagers to select them.\nSelect a fighter, then click open ground to give orders."
+
+
+func _research_surface_ready() -> bool:
+	var quest: Dictionary = sim.quest_current()
+	return sim.chronicle.act >= 3 or str(quest.get("id", "")) == "the-stone-line" or not sim.living.discoveries.is_empty() or not sim.living.active.is_empty()
+
+
+func _objective_summary(compact: bool = false) -> String:
+	var quest: Dictionary = sim.quest_current()
+	if quest.is_empty():
+		return "Chronicle complete"
+	for objective: Dictionary in quest.get("objectives", []):
+		var value: float = sim._objective_value(objective)
+		var target_value: float = sim._objective_target(objective)
+		if value < target_value:
+			var step: String = str(objective.get("text", objective.get("kind", "Next objective")))
+			if compact:
+				return "%s  %d/%d" % [step, int(minf(value, target_value)), int(target_value)]
+			return "%s\n%s  %d/%d" % [str(quest["name"]), step, int(minf(value, target_value)), int(target_value)]
+	return str(quest["name"])
+
+
+func _refresh_progressive_ui() -> void:
+	var defense_ready: bool = sim.chronicle.act >= 3 or sim.raid_warning or sim.raid_active
+	if nav_attack != null and is_instance_valid(nav_attack):
+		nav_attack.visible = defense_ready
+	if raid_hud != null and is_instance_valid(raid_hud):
+		raid_hud.visible = defense_ready
+	if more_pave_button != null and is_instance_valid(more_pave_button):
+		more_pave_button.visible = "road_masonry" in sim.living.discoveries
+	if more_tech_button != null and is_instance_valid(more_tech_button):
+		more_tech_button.visible = _research_surface_ready()
+	if more_frontier_button != null and is_instance_valid(more_frontier_button):
+		more_frontier_button.visible = started
+	if more_board_button != null and is_instance_valid(more_board_button):
+		more_board_button.visible = sim.chronicle.act >= 5
+	if more_doctrine_button != null and is_instance_valid(more_doctrine_button):
+		more_doctrine_button.visible = sim.chronicle.act >= 5
+
+
+func _window_min() -> float:
+	# Physical window px drive the branches: with canvas_items/expand the
+	# logical rect inflates on phones (e.g. 390x844 -> 1440x3114), so
+	# logical-only tests never fire there.
+	var win: Vector2i = DisplayServer.window_get_size()
+	if win.x <= 0 or win.y <= 0:
+		return 1280.0
+	return minf(float(win.x), float(win.y))
+
+
+func _is_small() -> bool:
+	var size: Vector2 = get_viewport().get_visible_rect().size
+	return _window_min() < 460.0 or size.x < 420.0
+
+
+func _is_narrow() -> bool:
+	var size: Vector2 = get_viewport().get_visible_rect().size
+	return _window_min() < 800.0 or size.x < 760.0
+
+
+func _layout_ui() -> void:
+	var size: Vector2 = get_viewport().get_visible_rect().size
+	var narrow: bool = _is_narrow()
+	var small: bool = _is_small()
+	var safe: float = 16.0 if small else UI.SAFE_MARGIN
+	crest_label.text = str(sim.chronicle.act_data(sim.chronicle.act).get("numeral", "I"))
+	crest_label.tooltip_text = "Act %s - %s" % [str(sim.chronicle.act_data(sim.chronicle.act).get("numeral", "I")), str(sim.chronicle.act_data(sim.chronicle.act).get("name", "Unwritten"))]
+	pop_label.text = "%d/%d souls" % [sim.units.size(), sim.beds()]
+	title_label.visible = not small
+	for label in [hud, raid_hud, quest_label, research_label]:
+		label.add_theme_font_size_override("font_size", 12 if small else 14)
+	# Portrait phones: collapse the left dock to title + HUD + raid so the
+	# world dominates; Path/Research stay one tap away in the bottom nav.
+	var compact_dock: bool = small
+	path_button.visible = not compact_dock
+	# The next objective stays visible on phones even when the Chronicle button
+	# collapses into More. New players should never have to guess what is next.
+	quest_label.visible = true
+	research_button.visible = not compact_dock and _research_surface_ready()
+	research_label.visible = not compact_dock and _research_surface_ready()
+	if compact_dock:
+		research_list.hide()
+	# Five bottom buttons fit phones only with tighter spacing and smaller hero discs.
+	if small != nav_compact:
+		nav_compact = small
+		nav.add_theme_constant_override("separation", 4 if small else 12)
+		_paint_ring(nav_attack, UI.BLOOD, 64.0 if small else 84.0)
+		_paint_ring(nav_shop, UI.GOLD, 64.0 if small else 84.0)
+		for button: Button in [more_button, collect_all_button, repair_all_button]:
+			_paint_ring(button, UI.SLATE, 44.0 if small else 56.0)
+		for child in nav.get_children():
+			if child is Button:
+				child.add_theme_font_size_override("font_size", 12 if small else 13)
+			else:
+				child.visible = not small
+	var bar_h: float = maxf(UI.BOTTOM_BAR_H, bottom.get_combined_minimum_size().y)
+	bottom.offset_left = safe
+	bottom.offset_right = -safe
+	bottom.offset_top = -bar_h - safe
+	bottom.offset_bottom = -safe
+	# Corners are structural now (ATTACK left, SHOP right): no reorder needed.
+	# The two HUD clusters split whatever is left BETWEEN the safe margins, so
+	# the budget has to be measured from safe*2, not a hardcoded 44 (which left
+	# a 4px overlap on portrait phones).
+	var gutter: float = maxf(0.0, size.x - safe * 2.0)
+	var dock_width: float = gutter * 0.52 if narrow else UI.RAIL_WIDTH + 198.0
+	left_dock.size = Vector2(dock_width, 0)
+	left_dock.position = Vector2(safe, safe)
+	var stack_width: float = gutter * 0.48 if narrow else 226.0
+	if small:
+		stack_width = minf(165.0, size.x - dock_width - safe * 3.0)
+	resource_stack.size = Vector2(stack_width, 0)
+	resource_stack.position = Vector2(size.x - stack_width - safe, safe)
+	if small:
+		# Bottom sheet like the shop ref: full-width, above the bottom bar.
+		var sheet_max: float = maxf(160.0, size.y - bar_h - safe * 3.0 - 96.0)
+		var sheet_h: float = clampf(size.y * 0.45, minf(160.0, sheet_max), sheet_max)
+		sidebar.position = Vector2(safe, size.y - bar_h - safe - 8.0 - sheet_h)
+		sidebar.size = Vector2(size.x - safe * 2.0, sheet_h)
+		if panel == "frontier":
+			sidebar.position.y = maxf(left_dock.get_combined_minimum_size().y, resource_stack.get_combined_minimum_size().y) + safe + 8
+			sidebar.size.y = maxf(200, size.y - bar_h - safe - 8 - sidebar.position.y)
+	else:
+		sidebar.position = Vector2(safe, maxf(left_dock.get_combined_minimum_size().y, resource_stack.get_combined_minimum_size().y) + 30)
+		sidebar.size = Vector2(size.x - 32 if narrow else 310.0, maxf(130, size.y - sidebar.position.y - bottom.size.y - 28))
+		if panel == "frontier" and not narrow:
+			sidebar.size = Vector2(minf(620, size.x - safe * 2), size.y - bar_h - safe * 2 - 8)
+			sidebar.position = Vector2((size.x - sidebar.size.x) * 0.5, safe)
+	more_sheet.position = sidebar.position
+	more_sheet.size = sidebar.size
+	# Compact resource pills on phones: values only, bars stay on desktop.
+	for resource: String in resource_bars:
+		var gauge: ProgressBar = resource_bars[resource]
+		if is_instance_valid(gauge):
+			gauge.visible = not small
+	placement_box.position = Vector2(maxf(16, (size.x - 330) / 2), size.y - bottom.size.y - 146)
+	placement_box.size.x = minf(330, size.x - 32)
+	# The story banner sits above the command bar and below the HUD cluster, so
+	# it never covers a control the player needs mid-raid.
+	var banner_w: float = minf(size.x - safe * 2.0, 420.0)
+	var banner_h: float = 72.0 if small else 66.0
+	banner_panel.custom_minimum_size = Vector2.ZERO
+	banner_panel.size = Vector2(banner_w, banner_h)
+	banner_row.custom_minimum_size = Vector2(maxf(0.0, banner_w - 20.0), 0.0)
+	story_banner.custom_minimum_size = Vector2(38.0, 38.0)
+	banner_label.custom_minimum_size = Vector2(maxf(120.0, banner_w - 78.0), 0.0)
+	banner_label.max_lines_visible = 3 if small else 2
+	banner_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	banner_panel.position = Vector2((size.x - banner_w) * 0.5, maxf(8.0, bar_h + safe * 2.0 + 120.0))
+	welcome.size = Vector2(minf(480, size.x - 36), 0)
+	welcome.position = Vector2((size.x - welcome.size.x) / 2, maxf(110, size.y * 0.28))
+	combat_banner.size = Vector2(minf(390.0, size.x - safe * 2.0), 58.0)
+	combat_banner.position = Vector2((size.x - combat_banner.size.x) * 0.5, maxf(96.0, size.y * 0.18))
+	_camera_update()
+
+
+func _clear_sidebar() -> void:
+	frontier_map = null
+	frontier_name = null
+	frontier_details = null
+	frontier_action = null
+	frontier_develop = null
+	frontier_claims = null
+	frontier_claim_label = null
+	scout_status = null
+	scout_recall = null
+	hire_buttons.clear()
+	build_cards.clear()
+	research_sheet_buttons.clear()
+	tech_node_buttons.clear()
+	mission_rows.clear()
+	contract_views.clear()
+	mentor_hint = null
+	needs_summary = null
+	for child in side_content.get_children():
+		side_content.remove_child(child)
+		child.queue_free()
+	ui.command_button("Close", _close_panel, side_content, 36.0)
+
+
+func _open_panel(which: String) -> void:
+	if panel == "pause" and which != "pause": paused = false
+	if which != "wall_row_upgrade": wall_row_preview.clear()
+	panel = which
+	more_sheet.hide()
+	_paint_more()
+	sidebar.show()
+	_clear_sidebar()
+	match which:
+		"build":
+			_build_catalog()
+		"people":
+			roster_count = sim.units.size()
+			_label("PEOPLE & WORKERS", side_content, true)
+			ui.rule(side_content)
+			_label("%d people / %d beds\n%s\nHire a role, then select a villager to assign work or train." % [sim.units.size(), sim.beds(), _forecast_text()], side_content)
+			for role in sim.playable_roles():
+				var reason: String = sim.recruit_reason(role)
+				var button: Button = _button("Hire " + str(sim.troop_specs[role]["name"]) + " / " + _cost_text(sim.troop_specs[role]["recruitCost"]), _hire.bind(role), side_content)
+				button.disabled = not reason.is_empty()
+				button.tooltip_text = reason
+				hire_buttons[role] = button
+			_label("Your villagers", side_content, true)
+			for u: Dictionary in sim.units:
+				var post: Dictionary = sim.get_building(int(u["workplace"]))
+				var suffix: String = sim.building_specs[post["type"]]["name"] if not post.is_empty() else "Jobless / select to assign"
+				if sim.troop_specs[u["type"]]["role"] == "combat":
+					suffix = "Defender"
+				_button("%s Lv%d / %s" % [str(u["type"]).capitalize(), u["level"], suffix], _select_unit.bind(int(u["id"])), side_content)
+		"quests":
+			_build_missions()
+		"tech":
+			_build_tech_tree()
+		"frontier":
+			_build_frontier()
+		"board":
+			_build_board()
+		"doctrine":
+			_build_doctrines()
+		"building":
+			_build_inspector()
+		"wall_row_upgrade":
+			ui.heading("UPGRADE WALL ROW", side_content)
+			ui.rule(side_content)
+			wall_row_details = ui.body("%d matching walls / Level %d to %d\nTotal / %s\n\nOnly connected walls of the same type and level are included. Every highlighted wall upgrades together, or none do." % [wall_row_preview["ids"].size(), wall_row_preview["tier"], int(wall_row_preview["tier"]) + 1, _cost_text(wall_row_preview["cost"])], side_content)
+			ui.body("Village paused while you decide.", side_content, 12)
+			wall_row_confirm_button = ui.gold_button("Confirm Row Upgrade", _confirm_wall_row_upgrade, side_content, 44.0)
+			wall_row_cancel_button = ui.command_button("Cancel", _open_panel.bind("building"), side_content, 44.0)
+		"research":
+			_open_panel("tech")
+		"workers":
+			_build_inspector()
+		"unit":
+			_unit_inspector()
+		"pause":
+			_pause_panel()
+		"mentor":
+			ui.heading("THE OLD BELL", side_content)
+			ui.body("A quiet guide, not a compulsory tutorial. You can turn advice off at any time.", side_content)
+			mentor_hint = ui.body(_mentor_advice(), side_content)
+			ui.command_button("Turn Mentor Off" if mentor_enabled else "Turn Mentor On", _toggle_mentor, side_content)
+			ui.gold_button("Open Chronicle", _open_panel.bind("quests"), side_content)
+		"needs":
+			ui.heading("WARM BEDS, FULL BELLIES", side_content)
+			needs_summary = ui.body(sim.needs.summary(sim), side_content)
+			ui.body("Every three active minutes, each villager eats five Food. Shortages and missing beds lower morale and productivity, but never secretly kill villagers. Closed or paused time has no penalties.", side_content)
+			ui.gold_button("Collect Food", _collect_all, side_content)
+			ui.command_button("Raise a Farm", _choose_build.bind("farm"), side_content)
+			ui.command_button("Raise a Cottage", _choose_build.bind("cottage"), side_content)
+		"expedition":
+			_build_expedition()
+		"raid_report":
+			_build_raid_report()
+	_layout_ui()
+	_update_marker()
+
+
+func _raid_stars(score: int) -> String:
+	return "★".repeat(clampi(score, 0, 3)) + "☆".repeat(3 - clampi(score, 0, 3))
+
+
+func _build_raid_report() -> void:
+	var report: Dictionary = sim.home_raid.last
+	if report.is_empty():
+		_label("NO DEFENSE REPORT YET", side_content, true)
+		_label("Hold the Manor when the next horn sounds.", side_content)
+		return
+	_label("DEFENSE HELD" if report["defense_won"] else "DEFENSE BREACHED", side_content, true)
+	_label("Attackers: %s (%d/3)" % [_raid_stars(int(report["stars"])), report["stars"]], side_content, true)
+	ui.rule(side_content)
+	var loot: Dictionary = report["loot"]
+	raid_report_details = _label("Wave %d / %.0fs\n%d%% destruction / %d of %d buildings\nManor Hall: %s\n\nResources stolen\n%d Wood\n%d Food\n%d Gold" % [report["wave"], report["seconds"], report["destruction"], report["destroyed"], report["total"], "fell" if report["hall_lost"] else "standing", loot["wood"], loot["food"], loot["gold"]], side_content)
+	_label("One star for the Hall, one for 50% destruction, one for 100%. Walls and traps do not count. Theft is capped at 20% of stocks held when the raid began.", side_content)
+	ui.gold_button("Return to Village", _close_panel, side_content)
+
+
+func _cost_text(cost: Dictionary, multiline: bool = false) -> String:
+	var pieces := PackedStringArray()
+	for resource in cost:
+		pieces.append("%d %s" % [cost[resource], str(resource).capitalize()])
+	if multiline:
+		var lines := PackedStringArray()
+		for index in range(0, pieces.size(), 2):
+			lines.append(pieces[index] + (" / " + pieces[index + 1] if index + 1 < pieces.size() else ""))
+		return "\n".join(lines) if not lines.is_empty() else "Free"
+	return " + ".join(pieces) if not pieces.is_empty() else "Free"
+
+
+# --- Mission panel -----------------------------------------------------------
+# Portrait + parchment message + live objectives + optional challenges.
+
+func _build_missions() -> void:
+	var quest: Dictionary = sim.quest_current()
+	shown_mission = str(quest.get("id", ""))
+	var current_act: int = sim.chronicle.act
+	ui.heading("THE CHRONICLE", side_content)
+	ui.rule(side_content)
+	var plate := ui.manor_panel(side_content, true)
+	var plate_col := VBoxContainer.new()
+	plate_col.add_theme_constant_override("separation", 2)
+	plate.add_child(plate_col)
+	ui.parchment_text("ACT %s - %s" % [str(sim.chronicle.act_data(current_act).get("numeral", "?")), str(sim.chronicle.act_data(current_act).get("name", "Unwritten"))], plate_col, 15)
+	ui.parchment_text(str(sim.chronicle.act_data(current_act).get("summary", "")), plate_col, 13)
+	if quest.is_empty():
+		ui.parchment_text("Every mission in this act is written. The next page opens when the campaign turns.", plate_col)
+		ui.command_button("Frontier", _open_panel.bind("frontier"), side_content, 40.0)
+		return
+	ui.mission_banner(str(quest.get("giver", "")), str(quest["text"]), side_content)
+	var prize := PackedStringArray()
+	if int(quest.get("xp", 0)) > 0:
+		prize.append("%d XP" % int(quest.get("xp", 0)))
+	if int(quest.get("insight", 0)) > 0:
+		prize.append("%d Insight" % int(quest.get("insight", 0)))
+	if int(quest.get("reputation", 0)) > 0:
+		prize.append("%d Rep" % int(quest.get("reputation", 0)))
+	var goods := _cost_text(quest.get("rewards", {}))
+	if goods != "Free":
+		prize.append(goods)
+	if not prize.is_empty():
+		ui.body("Reward: " + " · ".join(prize), side_content, 12)
+	var record: Dictionary = sim.quest_progress.get(str(quest["id"]), {})
+	for objective: Dictionary in quest["objectives"]:
+		var value: float = sim._objective_value(objective)
+		var target: float = sim._objective_target(objective)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 6)
+		side_content.add_child(row)
+		var mark: Label = ui.crest("OK" if value >= target else "-", row, "positive" if value >= target else "iron", 12)
+		mark.custom_minimum_size.x = 26
+		var text := Label.new()
+		text.text = "%s — %d/%d" % [str(objective.get("text", objective["kind"])), int(minf(value, target)), int(target)]
+		text.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		text.add_theme_font_size_override("font_size", 14)
+		text.add_theme_color_override("font_color", UI.PAPER if value >= target else UI.EDGE)
+		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(text)
+		mission_rows.append({"objective": objective, "text": text, "mark": mark})
+		# Quest-called structures (grove, chapel, watchfire…) have no
+		# permanent shop card, so the mission itself offers placement.
+		if str(objective.get("kind", "")) in ["build", "construct_great_work"] and value < target:
+			var need: String = str(objective.get("type", ""))
+			if objective["kind"] == "construct_great_work": need = str(sim.chronicle.great_work_data(str(objective.get("id", ""))).get("building", ""))
+			var gate: String = sim.unlock_reason(need)
+			var raise_button := ui.command_button("Raise", _choose_build.bind(need), row, 44.0)
+			raise_button.disabled = not gate.is_empty()
+			raise_button.tooltip_text = gate if not gate.is_empty() else "Place %s" % str(sim.building_specs.get(need, {}).get("name", need))
+			mission_rows.back()["action"] = raise_button
+		elif objective["kind"] == "recruit" and not objective["types"].is_empty() and value < target:
+			var role: String = str(objective["types"][0])
+			var hire := ui.command_button("Hire", _hire.bind(role), row)
+			hire.disabled = not sim.recruit_reason(role).is_empty()
+			hire.tooltip_text = sim.recruit_reason(role)
+			mission_rows.back()["action"] = hire
+		elif objective["kind"] == "upgrade" and not objective["types"].is_empty() and value < target:
+			mission_rows.back()["action"] = ui.command_button("Inspect", _inspect_subject.bind(str(objective["types"][0])), row)
+		elif objective["kind"] == "deliver_resources" and value < target:
+			mission_rows.back()["action"] = ui.command_button("Deliver", _deliver_objective.bind(objective), row)
+		elif objective["kind"] in ["scout_region", "secure_region", "complete_expedition"] and value < target:
+			mission_rows.back()["action"] = ui.command_button("Frontier", _open_panel.bind("frontier"), row)
+		elif objective["kind"] == "prestige_unit" and value < target:
+			mission_rows.back()["action"] = ui.command_button("Veterans", _open_panel.bind("people"), row)
+	var optional: Array = quest.get("optional", [])
+	if not optional.is_empty():
+		ui.heading("OPTIONAL CHALLENGES", side_content)
+		for entry: Dictionary in optional:
+			var won: bool = bool(record.get("optional", {}).get(str(entry["id"]), false))
+			var orow := HBoxContainer.new()
+			orow.add_theme_constant_override("separation", 6)
+			side_content.add_child(orow)
+			ui.crest("SEAL" if won else "OPEN", orow, "gold" if won else "iron", 11)
+			var otext := Label.new()
+			otext.text = "%s  (%s)" % [str(entry["text"]), _cost_text(entry.get("reward", {}))]
+			otext.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			otext.add_theme_font_size_override("font_size", 12)
+			otext.add_theme_color_override("font_color", UI.BRASS if won else UI.EDGE)
+			otext.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			orow.add_child(otext)
+	# Compact act progress: the current act already has its summary above, so the
+	# index only needs numerals, state color and mission counts.
+	ui.heading("ACTS", side_content)
+	var acts := GridContainer.new()
+	acts.columns = 5
+	acts.add_theme_constant_override("h_separation", 6)
+	acts.add_theme_constant_override("v_separation", 6)
+	side_content.add_child(acts)
+	for entry: Dictionary in sim.chronicle.acts():
+		var number: int = int(str(entry["id"]).replace("act", ""))
+		var total: int = 0
+		var done_count: int = 0
+		for quest_entry: Dictionary in sim.quests:
+			if int(quest_entry["act"]) == number:
+				total += 1
+				if str(quest_entry["id"]) in sim.completed_quests:
+					done_count += 1
+		var tone := "gold" if number == sim.chronicle.act else ("positive" if number < sim.chronicle.act else "iron")
+		var badge := ui.crest(str(entry["numeral"]), acts, tone, 13)
+		badge.tooltip_text = "%s — %s\n%d/%d missions" % [str(entry["numeral"]), str(entry["name"]), done_count, total]
+
+
+# --- Tech tree ---------------------------------------------------------------
+# An illuminated chart: six branch tabs, prerequisite lines, cost, duration,
+# unlock summary and the reason a node is still sealed.
+
+func _build_tech_tree() -> void:
+	var chronicle = sim.chronicle
+	if tech_branch.is_empty() or not chronicle.branches().has(tech_branch):
+		tech_branch = str(chronicle.branches()[0]) if not chronicle.branches().is_empty() else ""
+	ui.heading("THE MANOR CHART", side_content)
+	ui.rule(side_content)
+	tech_summary = ui.body("Insight %d / %d / tier %d. Research pauses during an alarm." % [int(sim.living.insight), int(sim.living.config["research"]["insight_cap"]), chronicle.current_tier()], side_content)
+	var tabs := GridContainer.new()
+	tabs.columns = 2
+	tabs.add_theme_constant_override("h_separation", 6)
+	tabs.add_theme_constant_override("v_separation", 6)
+	side_content.add_child(tabs)
+	for branch: Variant in chronicle.branches():
+		var key := str(branch)
+		var branch_ids: Array = chronicle.branch_nodes(key)
+		var found: int = 0
+		for node_id: Variant in branch_ids:
+			if str(node_id) in sim.living.discoveries:
+				found += 1
+		var tab := ui.command_button(key.to_upper(), _select_tech_branch.bind(key), tabs, 40.0)
+		tab.text = "%s\n%d/%d" % [key.to_upper(), found, branch_ids.size()]
+		tab.tooltip_text = "%s branch — %d of %d technologies stamped" % [key, found, branch_ids.size()]
+		tab.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		if key == tech_branch:
+			ui.paint_command(tab, "gold")
+	tech_node_buttons.clear()
+	var chart := ui.manor_panel(side_content, true)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 4)
+	chart.add_child(column)
+	var ids: Array = chronicle.branch_nodes(tech_branch)
+	for tier in range(1, chronicle.max_tier() + 1):
+		var rows: Array[String] = []
+		for id: Variant in ids:
+			if chronicle.tier_of(str(id)) == tier:
+				rows.append(str(id))
+		if rows.is_empty():
+			continue
+		var heading := Label.new()
+		var gate: Dictionary = chronicle.tier_data(tier)
+		var tier_open: bool = tier <= chronicle.current_tier()
+		var tier_done: bool = tier < chronicle.current_tier()
+		heading.text = "TIER %d · %s · %s" % [tier, str(gate.get("name", "")).to_upper(), "OPEN" if tier_open else ("ACT %s" % str(gate.get("minAct", "?")))]
+		heading.add_theme_font_size_override("font_size", 12)
+		heading.add_theme_color_override("font_color", UI.BRASS_SOFT if tier_open and not tier_done else (UI.POSITIVE if tier_done else UI.EDGE))
+		column.add_child(heading)
+		for id in rows:
+			_tech_node_row(id, column)
+
+
+func _tech_node_row(id: String, chart: VBoxContainer) -> Control:
+	var chronicle = sim.chronicle
+	var node: Dictionary = chronicle.node(id)
+	var row := ui.inset_row(chart)
+	var column := VBoxContainer.new()
+	column.add_theme_constant_override("separation", 1)
+	row.add_child(column)
+	var head := HBoxContainer.new()
+	head.add_theme_constant_override("separation", 6)
+	column.add_child(head)
+	var state := "SEALED"
+	var tone := "iron"
+	if id in sim.living.discoveries:
+		state = "STAMPED"
+		tone = "gold"
+	elif sim.living.active == id:
+		state = "%.0fs" % sim.living.remaining
+		tone = "ready"
+	var reason: String = sim.living.research_reason(sim, id)
+	if state == "SEALED" and reason.is_empty():
+		state = "READY"
+		tone = "ready"
+	var stamp: Label = ui.crest(state, head, tone, 11)
+	var title := Label.new()
+	title.text = str(node.get("name", id))
+	title.add_theme_font_size_override("font_size", 15)
+	title.add_theme_color_override("font_color", UI.PARCHMENT_INK)
+	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(title)
+	var line := Label.new()
+	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	line.add_theme_font_size_override("font_size", 12)
+	line.add_theme_color_override("font_color", UI.PARCHMENT_INK)
+	var prereqs: Array = node.get("requires", [])
+	var unlocks := PackedStringArray()
+	for raw: Variant in node.get("unlocks", []):
+		unlocks.append(str(raw).replace("command:", "").replace("doctrine:", "").replace("aura:", "").replace("recipe:", "").replace("variant:", "").replace("greatwork:", "").replace("-", " ").replace("_", " "))
+	var unlock_text := ("Unlocks %s\n" % [", ".join(unlocks)]) if not unlocks.is_empty() else ""
+	if not prereqs.is_empty():
+		var names := PackedStringArray()
+		for need: Variant in prereqs:
+			names.append(str(chronicle.node(str(need)).get("name", need)))
+		line.text = "%safter %s\n%s\n%s / %d Insight / %ds" % [unlock_text, " + ".join(names), str(node.get("behavior", "")), _cost_text(node.get("cost", {})), int(node.get("insight", 0)), int(node.get("seconds", 0))]
+	else:
+		line.text = "%s%s\n%s / %d Insight / %ds" % [unlock_text, str(node.get("behavior", "")), _cost_text(node.get("cost", {})), int(node.get("insight", 0)), int(node.get("seconds", 0))]
+	column.add_child(line)
+	var locked := Label.new()
+	locked.text = reason
+	locked.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	locked.add_theme_font_size_override("font_size", 12)
+	locked.add_theme_color_override("font_color", Color("7a3b32"))
+	locked.visible = not reason.is_empty()
+	column.add_child(locked)
+	var action := ui.command_button("Begin %ds" % int(node.get("seconds", 0)), _begin_research.bind(id), column, 44.0)
+	action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	action.disabled = not reason.is_empty()
+	action.visible = id not in sim.living.discoveries and sim.living.active != id
+	tech_node_buttons[id] = {"stamp": stamp, "reason": locked, "action": action}
+	return row
+
+
+func _select_tech_branch(branch: String) -> void:
+	tech_branch = branch
+	if panel == "tech":
+		_open_panel("tech")
+
+
+# --- Frontier / campaign table ----------------------------------------------
+
+func _build_frontier() -> void:
+	ui.heading("THE FRONTIER", side_content)
+	ui.rule(side_content)
+	ui.body("Drag empty chart to pan. Zoom for detail.", side_content, 12)
+	scout_status = ui.body("", side_content, 12)
+	scout_recall = ui.command_button("Recall Scouting Party", _recall_scouts, side_content, 44.0)
+	var controls := HBoxContainer.new()
+	controls.add_theme_constant_override("separation", 8)
+	side_content.add_child(controls)
+	frontier_map = FrontierMap.new()
+	frontier_map.setup(sim, ui, frontier_selected)
+	ui.command_button("-", frontier_map.zoom_by.bind(1.0 / 1.3), controls, 44.0)
+	ui.command_button("Fit", frontier_map.fit, controls, 44.0)
+	ui.command_button("+", frontier_map.zoom_by.bind(1.3), controls, 44.0)
+	for button: Button in controls.get_children(): button.custom_minimum_size.x = 44.0
+	side_content.add_child(frontier_map)
+	frontier_map.region_selected.connect(_select_frontier_region)
+	ui.body("M Manor / ? Unseen / S Scouted\n! Contested / + Secured / D Developed\nWhite dot: active expedition", side_content, 11)
+	frontier_name = ui.heading("", side_content)
+	frontier_details = ui.body("", side_content, 12)
+	frontier_action = ui.gold_button("Prepare Expedition", _prepare_selected_frontier, side_content, 44.0)
+	frontier_develop = ui.command_button("Develop / 120 Wood + 40 Stone", _develop_selected_frontier, side_content, 44.0)
+	ui.heading("EXPANSION", side_content)
+	frontier_claim_label = ui.body("", side_content, 12)
+	frontier_claims = VBoxContainer.new()
+	frontier_claims.add_theme_constant_override("separation", 6)
+	side_content.add_child(frontier_claims)
+	_refresh_frontier_map()
+
+
+func _select_frontier_region(id: String) -> void:
+	frontier_selected = id
+	_refresh_frontier_map()
+	_reveal_frontier_selection.call_deferred()
+
+
+func _reveal_frontier_selection() -> void:
+	if panel != "frontier" or not is_instance_valid(frontier_map): return
+	var scroll: ScrollContainer = side_content.get_parent()
+	scroll.ensure_control_visible(frontier_action if frontier_action.visible else frontier_details)
+
+
+func _prepare_selected_frontier() -> void:
+	if not frontier_action.disabled: _prepare_expedition(frontier_selected)
+
+
+func _develop_selected_frontier() -> void:
+	if not frontier_develop.disabled: _advance_region(frontier_selected, "developed")
+
+
+func _refresh_frontier_map() -> void:
+	if panel != "frontier" or not is_instance_valid(frontier_map): return
+	frontier_map.refresh(sim)
+	var party: Dictionary = sim.exploration.active
+	scout_status.visible = not party.is_empty()
+	scout_recall.visible = not party.is_empty()
+	if not party.is_empty():
+		scout_status.text = "Scouting party / %s / %d villagers" % [str(party["phase"]).replace("_", " ").capitalize(), party["crew"].size()]
+		if party["phase"] in ["travel", "return_travel"]: scout_status.text += " / %ds left" % ceili(float(party["remaining"]))
+		scout_recall.disabled = party["phase"] in ["return_travel", "returning"]
+		scout_recall.tooltip_text = "Used provisions are not refunded."
+	frontier_action.visible = frontier_selected != "manor"
+	_refresh_frontier_claims()
+	if frontier_selected == "manor":
+		frontier_develop.hide()
+		frontier_name.text = "The Manor"
+		frontier_details.text = "%d claimed tiles / original 20 x 16 heartland.\nNearby expansion and physical outposts come in later phases." % sim.territories.buildable_tile_count()
+		var supply_lines: Array[String] = []
+		for region_id: String in sim.territories.regions:
+			if sim.territories.region_state(region_id) == "developed":
+				var readout: Dictionary = sim.supply_readout(region_id)
+				supply_lines.append("%s %s ×%.1f" % [str(sim.territories.region_data(region_id).get("name", region_id)), str(readout["state"]), float(readout["multiplier"])])
+		if not supply_lines.is_empty():
+			frontier_details.text += "\nOutposts: " + " · ".join(supply_lines) + "."
+		return
+	var state: String = sim.territories.region_state(frontier_selected)
+	var data: Dictionary = sim.territories.region_data(frontier_selected)
+	frontier_name.text = "Uncharted Land" if state == "unseen" else str(data["name"])
+	frontier_details.text = "Scout to reveal its biome, faction and resource potential." if state == "unseen" else "%s / %s\nFaction: %s\nPotential: %s\n%s" % [str(data["biome"]).capitalize(), state.capitalize(), str(data["faction"]).capitalize(), str(data["benefit"]), "Manor-held / patrols available" if state in ["secured", "developed"] else "Hostile presence / not yet Manor-held"]
+	if state == "developed":
+		var readout: Dictionary = sim.supply_readout(frontier_selected)
+		var produce := PackedStringArray()
+		for resource: String in readout["yield_per_minute"]:
+			var amount: float = float(readout["yield_per_minute"][resource])
+			var amount_text: String = str(int(amount)) if amount == floorf(amount) else str(snappedf(amount, 0.1))
+			produce.append("+%s %s/60s" % [amount_text, str(resource).capitalize()])
+		frontier_details.text += "\nOutpost: %s (×%.1f supply)." % [" + ".join(produce) if not produce.is_empty() else "held", float(readout["multiplier"])]
+		frontier_details.text += "\nSupply: %s · %d paved roads." % [str(readout["state"]), int(readout["paved_roads"])]
+	if state in ["scouted", "contested", "secured", "developed"]:
+		frontier_details.text += "\nThreat: %d / patrols clear it." % int(sim.threat.get(frontier_selected, 0.0))
+	if sim.frontier.active.get("region", "") == frontier_selected: frontier_details.text += "\nAn expedition is active here."
+	var reason: String = ""
+	if sim.chronicle.act < 4: reason = "Expeditions open in Act IV / Beyond the Lanterns."
+	elif sim.raid_active or sim.raid_warning: reason = "Expeditions wait until the alarm passes."
+	elif not sim.frontier.active.is_empty(): reason = "An expedition is already active."
+	elif not sim.exploration.active.is_empty(): reason = "The scouting party must return first."
+	frontier_action.text = "Prepare Scouting Party" if state == "unseen" else "Prepare Expedition" if state not in ["secured", "developed"] else "Patrol Region"
+	frontier_action.disabled = not reason.is_empty()
+	frontier_action.tooltip_text = reason
+	if not reason.is_empty(): frontier_details.text += "\n" + reason
+	frontier_develop.visible = state == "secured"
+	frontier_develop.disabled = not reason.is_empty() or not sim.chronicle.effect("aura:region-development") or not sim._affordable({"wood": 120, "stone": 40})
+	frontier_develop.tooltip_text = "Research Regional Outposts and supply 120 Wood + 40 Stone." if frontier_develop.disabled else "Apply the existing region-development command."
+
+
+func _refresh_frontier_claims() -> void:
+	if not is_instance_valid(frontier_claims):
+		return
+	for child: Node in frontier_claims.get_children():
+		frontier_claims.remove_child(child)
+		child.queue_free()
+	var available: Array[String] = sim.territories.claimable_parcels()
+	var cost: Dictionary = sim.territories.claim_cost()
+	frontier_claim_label.text = "%d claimed tiles / %d parcels border the Manor.\nClaim: %d Wood + %d Gold each." % [sim.territories.buildable_tile_count(), available.size(), int(cost.get("wood", 0)), int(cost.get("gold", 0))]
+	for id: String in available.slice(0, 6):
+		var linked: String = sim.territories.parcel_region(id)
+		var why: String = sim.claim_reason(id)
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		frontier_claims.add_child(row)
+		var info := Label.new()
+		info.text = "%s / via %s" % [id, str(sim.chronicle.region_data(linked).get("name", linked))]
+		info.add_theme_font_size_override("font_size", 12)
+		info.add_theme_color_override("font_color", UI.PAPER)
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		row.add_child(info)
+		var claim_button := ui.command_button("Claim", _claim_parcel.bind(id), row, 44.0)
+		claim_button.disabled = not why.is_empty()
+		claim_button.tooltip_text = why if not why.is_empty() else "Claim %s for the Manor" % id
+	if available.size() > 6:
+		ui.body("+ %d more border parcels / zoom the chart." % (available.size() - 6), frontier_claims, 11)
+
+
+func _claim_parcel(id: String) -> void:
+	if sim.claim_parcel(id):
+		_play_sfx("confirm")
+		_refresh_domain_meshes()
+		_camera_update()
+		_show_combat_banner("NEW LAND CLAIMED", true)
+	else:
+		_play_sfx("deny")
+	_refresh_hud()
+
+
+# Rebuild claimed-land presentation after the territory envelope changes.
+# Simulation state is untouched; only grid/ground/camera follow the new bounds.
+func _refresh_domain_meshes() -> void:
+	_ground()
+	_build_grid()
+	_update_roads()
+
+
+func _recall_scouts() -> void:
+	sim.exploration.cancel(sim)
+	_refresh_hud()
+
+
+func _advance_region(region_id: String, target: String) -> void:
+	if target == "developed" and sim.develop_region(region_id):
+		_open_panel("frontier")
+	_refresh_hud()
+
+
+# --- Manor Board -------------------------------------------------------------
+# Repeatable side work. Never holds essential campaign unlocks.
+
+func _build_board() -> void:
+	var chronicle = sim.chronicle
+	shown_board_seed = chronicle.board_seed
+	ui.heading("THE MANOR BOARD", side_content)
+	ui.rule(side_content)
+	ui.body("Standing contracts. Reputation %d." % chronicle.reputation, side_content)
+	for offer: Dictionary in chronicle.board_offer():
+		if offer.is_empty():
+			continue
+		var template: Dictionary = offer["template"]
+		var id: String = str(offer["id"])
+		var contract: Dictionary = chronicle.board_contract(id)
+		var row := ui.inset_row(side_content)
+		var column := VBoxContainer.new()
+		column.add_theme_constant_override("separation", 2)
+		row.add_child(column)
+		var head := HBoxContainer.new()
+		column.add_child(head)
+		ui.crest(str(offer["slot"]).substr(0, 3).to_upper(), head, "iron", 11)
+		var title := Label.new()
+		title.text = str(template["name"])
+		title.add_theme_font_size_override("font_size", 15)
+		title.add_theme_color_override("font_color", UI.BRASS)
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(title)
+		ui.body(str(template.get("text", "")), column, 12)
+		var objective: Dictionary = template.get("objective", {})
+		var progress := Label.new()
+		var reward: Dictionary = chronicle.board_reward(id)
+		if contract.is_empty():
+			progress.text = "%s / reward %s + %d Insight" % [str(objective.get("kind", "")), _cost_text(reward.get("resources", {})), int(reward.get("insight", 0))]
+		else:
+			progress.text = "On the board / %d of %d" % [int(contract["progress"]), int(chronicle.board_target(id))]
+		progress.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		progress.add_theme_font_size_override("font_size", 12)
+		progress.add_theme_color_override("font_color", UI.PAPER)
+		column.add_child(progress)
+		var action := ui.command_button("Accept", _contract_action.bind(id), column)
+		action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		contract_views[id] = {"progress": progress, "action": action}
+		if objective["kind"] == "deliver_resources":
+			ui.command_button("Deliver Supplies", _deliver_objective.bind(sim._normalise_objectives([objective])[0], id), column)
+	_refresh_progression_panels()
+
+
+func _accept_contract(id: String) -> void:
+	if sim.accept_contract(id):
+		_open_panel("board")
+	_refresh_hud()
+
+
+func _contract_action(id: String) -> void:
+	if sim.chronicle.board_contract(id).is_empty():
+		_accept_contract(id)
+	else:
+		_claim_contract(id)
+
+
+func _claim_contract(id: String) -> void:
+	if not sim.chronicle.board_complete(id):
+		sim.notice = "Not finished yet."
+		return
+	var reward: Dictionary = sim.chronicle.board_reward(id)
+	sim._reward(reward.get("resources", {}))
+	sim.living.insight = minf(float(sim.living.config["research"]["insight_cap"]), sim.living.insight + float(reward.get("insight", 0)))
+	sim.chronicle.reputation += int(reward.get("reputation", 0))
+	sim.notice = "Contract paid."
+	_open_panel("board")
+
+
+# --- Doctrines ---------------------------------------------------------------
+
+func _build_doctrines() -> void:
+	var chronicle = sim.chronicle
+	ui.heading("DOCTRINE", side_content)
+	ui.rule(side_content)
+	var switching: bool = sim.raid_active or sim.raid_warning
+	ui.body("%d of %d slots held. %s" % [chronicle.doctrines.size(), chronicle.doctrine_slots(), "Locked during an alarm." if switching else "Swappable in peace."], side_content)
+	for entry: Dictionary in chronicle.doctrines_config():
+		var id := str(entry["id"])
+		var held: bool = chronicle.has_doctrine(id)
+		var row := ui.inset_row(side_content)
+		var column := VBoxContainer.new()
+		column.add_theme_constant_override("separation", 2)
+		row.add_child(column)
+		var head := HBoxContainer.new()
+		column.add_child(head)
+		ui.crest("HELD" if held else "OPEN", head, "gold" if held else "iron", 11)
+		var title := Label.new()
+		title.text = str(entry["name"])
+		title.add_theme_font_size_override("font_size", 15)
+		title.add_theme_color_override("font_color", UI.BRASS)
+		title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		head.add_child(title)
+		ui.body(str(entry.get("text", "")), column, 12)
+		var action: Button
+		if switching:
+			action = ui.command_button("Held" if held else "Locked during raid", Callable(), column, 34.0)
+			action.disabled = true
+		else:
+			action = ui.gold_button("Release" if held else "Swear", _toggle_doctrine.bind(id), column, 34.0)
+		action.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+
+
+func _toggle_doctrine(id: String) -> void:
+	var reason: String = sim.chronicle.toggle_doctrine(id, sim.living.discoveries)
+	sim.notice = reason if not reason.is_empty() else "Doctrine %s." % ("released" if not sim.chronicle.has_doctrine(id) else "sworn")
+	if reason.is_empty():
+		_open_panel("doctrine")
+
+
+# Categorised build cards, each showing the real exported model as a cached thumbnail.
+## One-line subsistence forecast shared by the People and Build panels, so
+## hiring and building decisions read the same numbers. Derived from
+## sim.needs.forecast() at render time; never persisted.
+func _forecast_text() -> String:
+	var forecast: Dictionary = sim.needs.forecast(sim)
+	var meal_seconds: int = int(forecast["meal_in_seconds"])
+	return "Next meal -%d Food in %d:%02d · %d free beds · %d unstaffed" % [int(forecast["next_meal_food"]), meal_seconds / 60, meal_seconds % 60, int(forecast["free_beds"]), sim.unstaffed_workplaces()]
+
+
+func _build_catalog() -> void:
+	_label("RAISE THE VILLAGE", side_content, true)
+	ui.rule(side_content)
+	_label("Choose a structure, %s a tile, then confirm.\nThumbnails are the real exported models." % _input_verb().to_lower(), side_content)
+	_label(_forecast_text(), side_content)
+	build_cards.clear()
+	build_category_order.clear()
+	for category: String in UI.CATEGORIES:
+		var types: Array = UI.CATEGORY_TYPES[category]
+		if types.is_empty():
+			if category == "Roads":
+				build_category_order.append(category)
+				_label("ROADS", side_content, true)
+				_button("Pave established dirt / 8 Stone", _toggle_pave, side_content)
+			continue
+		build_category_order.append(category)
+		_label(category.to_upper(), side_content, true)
+		for type_name: String in types:
+			if not (type_name in Sim.BUILD_TYPES) or not sim.building_specs.has(type_name):
+				continue
+			var spec: Dictionary = sim.building_specs[type_name]
+			var owned: int = 0
+			for b: Dictionary in sim.buildings:
+				if str(b.get("type", "")) == type_name and float(b.get("hp", 0.0)) > 0.0:
+					owned += 1
+			var lock: String = ""
+			var cap_raw: Variant = spec.get("maxCount", 999)
+			var cap: int = 999 if cap_raw is Array else int(cap_raw)
+			if type_name == "stone_quarry" and "stoneworking" not in sim.living.discoveries:
+				lock = "Research Stoneworking first."
+			elif type_name == "bathhouse" and "village_medicine" not in sim.living.discoveries:
+				lock = "Research Village Medicine first."
+			elif owned >= cap:
+				lock = "Village limit reached."
+			var state: int = ui.card_state_of(not lock.is_empty(), 1.0 if owned > 0 else 0.0)
+			var caption := "%s\n%s / %d owned" % [str(spec["name"]), _cost_text(sim.building_cost(type_name)), owned]
+			if state == UI.CardState.LOCKED:
+				caption += " / LOCKED"
+			if thumbnail_asset(type_name) != "%s_t1" % type_name:
+				caption += "\nreuses the %s model" % thumbnail_asset(type_name)
+			var card: Button = ui.button(caption, _choose_build.bind(type_name), side_content, 52.0)
+			card.icon = ui.texture(thumbnail_asset(type_name), _model_factory)
+			card.expand_icon = true
+			card.add_theme_constant_override("icon_max_width", 72)
+			card.alignment = HORIZONTAL_ALIGNMENT_LEFT
+			card.add_theme_font_size_override("font_size", 13)
+			if state == UI.CardState.LOCKED:
+				card.disabled = true
+				card.tooltip_text = lock
+				card.self_modulate = Color(1, 1, 1, 0.72)
+			elif state == UI.CardState.UPGRADEABLE:
+				card.add_theme_stylebox_override("normal", ui.style(UI.SLATE, UI.GOLD))
+			build_cards[type_name] = card
+	_label("GREAT WORKS", side_content, true)
+	for id: String in sim.chronicle.great_works_config():
+		var work: Dictionary = sim.chronicle.great_work_data(id)
+		var type_name: String = work["building"]
+		var reason: String = sim.unlock_reason(type_name)
+		var card := ui.command_button("%s\n%s" % [work["name"], _cost_text(sim.building_cost(type_name), true)], _choose_build.bind(type_name), side_content, 52.0)
+		card.add_theme_font_size_override("font_size", 13)
+		card.icon = ui.texture(thumbnail_asset(type_name), _model_factory)
+		card.expand_icon = true
+		card.add_theme_constant_override("icon_max_width", 64)
+		card.disabled = not reason.is_empty()
+		card.tooltip_text = reason + "\nUses " + thumbnail_asset(type_name) + " as its current model."
+		build_cards[type_name] = card
+	_label("VILLAGE TRADES", side_content, true)
+	for type_name: String in sim.playable_building_types():
+		if type_name == "hall" or build_cards.has(type_name) or not sim.chronicle.is_unlocked(type_name): continue
+		var spec: Dictionary = sim.building_specs[type_name]
+		var card := ui.command_button("%s\n%s" % [spec["name"], _cost_text(sim.building_cost(type_name), true)], _choose_build.bind(type_name), side_content, 52.0)
+		card.add_theme_font_size_override("font_size", 13)
+		card.icon = ui.texture(thumbnail_asset(type_name), _model_factory)
+		card.expand_icon = true
+		card.add_theme_constant_override("icon_max_width", 64)
+		build_cards[type_name] = card
+
+
+func _begin_research(id: String) -> void:
+	sim.living.research(sim, id)
+	if panel == "tech":
+		_open_panel("tech")
+	_refresh_hud()
+
+
+func _open_workers() -> void:
+	_open_panel("people" if sim.get_building(selected_building).is_empty() else "workers")
+
+
+func _build_inspector() -> void:
+	var b: Dictionary = sim.get_building(selected_building)
+	if b.is_empty():
+		return
+	# Compact Manor sheet: title crest, then recessed rows. No giant cards.
+	var head := ui.inset_row(side_content)
+	var head_row := HBoxContainer.new()
+	head_row.add_theme_constant_override("separation", 8)
+	head.add_child(head_row)
+	ui.crest("LV%d" % int(b["tier"]), head_row, "gold", 13)
+	var title := Label.new()
+	title.text = str(sim.building_specs[b["type"]]["name"])
+	title.add_theme_font_size_override("font_size", 17)
+	title.add_theme_color_override("font_color", UI.BRASS)
+	head_row.add_child(title)
+	inspect_hp = ui.bar(0, 1, side_content)
+	inspect_text = _label("", side_content)
+	inspect_text.add_theme_color_override("font_color", UI.PAPER)
+	var output := ui.inset_row(side_content)
+	var ocol := VBoxContainer.new()
+	ocol.add_theme_constant_override("separation", 1)
+	output.add_child(ocol)
+	ui.body("ON-SITE RESERVE", ocol, 12)
+	var produced: Variant = sim.building_specs[b["type"]].get("production")
+	ui.body(str(sim.building_specs[b["type"]].get("name", "")) + (" / no output" if produced == null else " / %s" % str(produced).capitalize()), ocol, 13)
+	inspect_reserve = ui.bar(0, 1, ocol)
+	var crew := ui.inset_row(side_content)
+	var crew_row := HBoxContainer.new()
+	crew_row.add_theme_constant_override("separation", 6)
+	crew.add_child(crew_row)
+	ui.crest("CREW", crew_row, "iron", 12)
+	var workplace: String = str(sim.building_specs[b["type"]].get("workplace", ""))
+	var posted: int = 0
+	for u: Dictionary in sim.units:
+		if workplace != "" and str(u["type"]) == workplace and int(u["workplace"]) == selected_building:
+			posted += 1
+			ui.portrait_medallion(str(u["type"]), crew_row, 26.0)
+	ui.crest("%d/2" % posted, crew_row, "ready" if posted > 0 else "iron", 12)
+	var act_row := HBoxContainer.new()
+	act_row.add_theme_constant_override("separation", 8)
+	side_content.add_child(act_row)
+	inspect_collect = ui.command_button("Collect", _collect_selected, act_row, 40.0)
+	inspect_collect.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	inspect_upgrade = ui.command_button("Upgrade", _upgrade_selected, act_row, 40.0)
+	inspect_upgrade.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	if sim.upgrade_reason(selected_building).is_empty():
+		ui.paint_command(inspect_upgrade, "gold")
+	ui.body("Move and Repair live under More / ··· .", side_content)
+	_label("Upgrade / %s." % _cost_text(sim.building_cost(b["type"], int(b["tier"]) + 1)), side_content)
+	_label("Matching workers", side_content, true)
+	for u: Dictionary in sim.units:
+		if workplace != "" and str(u["type"]) == workplace:
+			var text: String = "Release " if int(u["workplace"]) == selected_building else "Assign "
+			_command_button_with(text, str(u["type"]).capitalize(), _assign.bind(int(u["id"]), -1 if int(u["workplace"]) == selected_building else selected_building), side_content, 34.0)
+	_refresh_inspector()
+
+
+func _command_button_with(prefix: String, name: String, action: Callable, parent: Node, minimum: float) -> Button:
+	var made: Button = ui.command_button(prefix + name, action, parent, minimum)
+	made.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	made.add_theme_font_size_override("font_size", 13)
+	return made
+
+
+func _unit_inspector() -> void:
+	var u: Dictionary = sim.get_unit(selected_unit)
+	if u.is_empty():
+		return
+	_label("%s / Level %d" % [str(u["type"]).capitalize(), u["level"]], side_content, true)
+	ui.rule(side_content)
+	inspect_text = _label("", side_content)
+	_label("%s open ground to move. Orders keep carried goods and assignments." % _input_verb(), side_content)
+	_button("Hold position", _hold_selected, side_content)
+	_button("Resume duties", _resume_selected, side_content)
+	var training_cost: Dictionary = sim.troop_specs[u["type"]]["levelCost"].duplicate()
+	for resource in training_cost:
+		training_cost[resource] = float(training_cost[resource]) * int(u["level"])
+	_button("Train / " + _cost_text(training_cost), _train_selected, side_content).disabled = int(u["level"]) >= 25
+	ui.command_button("Prestige / reset to Lv1, keep honors", _prestige_selected, side_content).disabled = int(u["level"]) < 25
+	for b: Dictionary in sim.buildings:
+		if str(sim.building_specs[b["type"]].get("workplace", "")) == str(u["type"]) and b["hp"] > 0 and b["remaining"] <= 0:
+			_button("Assign to %s #%d" % [sim.building_specs[b["type"]]["name"], b["id"]], _assign.bind(selected_unit, int(b["id"])), side_content)
+	if int(u["workplace"]) >= 0:
+		_button("Release workplace", _assign.bind(selected_unit, -1), side_content)
+	_refresh_inspector()
+
+
+func _refresh_inspector() -> void:
+	if panel == "building" and inspect_text != null:
+		var shown: Dictionary = sim.get_building(selected_building)
+		if not shown.is_empty():
+			inspect_text.text = "Tier %d / HP %d of %d\nOn-site reserve %d / %d\nCollect whenever you need it." % [shown["tier"], shown["hp"], shown["max_hp"], shown["reserve"], sim.reserve_cap(shown)]
+			if inspect_collect != null and is_instance_valid(inspect_collect):
+				inspect_collect.disabled = float(shown.get("reserve", 0.0)) < 1 or float(shown.get("hp", 0.0)) <= 0 or float(shown.get("remaining", 0.0)) > 0
+				inspect_collect.tooltip_text = "Bank the on-site reserve of %s" % str(sim.building_specs[shown["type"]]["name"])
+			if inspect_upgrade != null and is_instance_valid(inspect_upgrade):
+				var upgrade_reason: String = sim.upgrade_reason(selected_building)
+				inspect_upgrade.disabled = not upgrade_reason.is_empty()
+				inspect_upgrade.tooltip_text = upgrade_reason if not upgrade_reason.is_empty() else "Upgrade to tier %d" % (int(shown["tier"]) + 1)
+			if inspect_hp != null and is_instance_valid(inspect_hp):
+				inspect_hp.max_value = maxf(1.0, float(shown["max_hp"]))
+				inspect_hp.value = clampf(float(shown["hp"]), 0.0, maxf(1.0, float(shown["max_hp"])))
+			if inspect_reserve != null and is_instance_valid(inspect_reserve):
+				inspect_reserve.max_value = maxf(1.0, float(sim.reserve_cap(shown)))
+				inspect_reserve.value = clampf(float(shown["reserve"]), 0.0, maxf(1.0, float(sim.reserve_cap(shown))))
+	elif panel == "unit" and inspect_text != null:
+		var unit: Dictionary = sim.get_unit(selected_unit)
+		if not unit.is_empty():
+			inspect_text.text = "HP %d / %d\nDuty: %s\nCarrying: %d %s" % [unit["hp"], unit["max_hp"], unit["phase"], unit["carry"], str(unit["carry_resource"]).capitalize()]
+	_refresh_actions()
+
+
+# The bottom action bar always mirrors the live selection, whatever panel is open.
+func _refresh_actions() -> void:
+	if collect_button == null:
+		return
+	var b: Dictionary = sim.get_building(selected_building)
+	if b.is_empty():
+		collect_button.disabled = sim.buildings.is_empty()
+		collect_button.tooltip_text = "Collect from every workplace"
+	else:
+		collect_button.disabled = float(b.get("reserve", 0.0)) < 1 or float(b.get("hp", 0.0)) <= 0 or float(b.get("remaining", 0.0)) > 0
+		collect_button.tooltip_text = "Bank the on-site reserve of %s" % str(sim.building_specs[b["type"]]["name"])
+	upgrade_button.visible = not b.is_empty()
+	upgrade_button.disabled = b.is_empty() or not sim.upgrade_reason(selected_building).is_empty()
+	upgrade_button.tooltip_text = sim.upgrade_reason(selected_building) if not b.is_empty() else "Select a building"
+	if row_upgrade_button != null and is_instance_valid(row_upgrade_button):
+		var row_ids: Array[int] = sim.wall_row(selected_building)
+		row_upgrade_button.visible = row_ids.size() > 1
+		var row_reason: String = sim.upgrade_wall_row_reason(selected_building)
+		row_upgrade_button.disabled = row_ids.size() <= 1 or not row_reason.is_empty()
+		row_upgrade_button.text = "Upgrade Row ×%d" % row_ids.size() if row_ids.size() > 1 else "Upgrade Row"
+		row_upgrade_button.tooltip_text = row_reason if not row_reason.is_empty() else "Upgrade this connected wall row together"
+		if row_ids.size() > 1 and row_reason.is_empty():
+			row_upgrade_button.tooltip_text += " / " + _cost_text(_cost_times(sim.building_cost(str(b["type"]), int(b["tier"]) + 1), row_ids.size()))
+	repair_button.visible = not b.is_empty()
+	repair_button.disabled = b.is_empty() or float(b["hp"]) >= float(b["max_hp"]) or float(b["remaining"]) > 0
+	repair_button.tooltip_text = "Repair spends 15 HP per Wood" if not b.is_empty() else "Select a building"
+	move_button.visible = not b.is_empty()
+	move_button.disabled = b.is_empty() or sim.raid_active or sim.raid_warning or float(b.get("remaining", 0.0)) > 0
+	move_button.tooltip_text = "Relocate the site" if not b.is_empty() else "Select a building"
+	if workers_button != null:
+		workers_button.disabled = sim.units.is_empty()
+
+
+func _close_panel() -> void:
+	if panel == "pause":
+		paused = false
+	panel = ""
+	wall_row_preview.clear()
+	_update_marker()
+	sidebar.hide()
+
+
+func _pause_panel() -> void:
+	_label("QUIET HOURS", side_content, true)
+	ui.rule(side_content)
+	_label("Simulation is paused. Your village saves locally; closed time does not generate resources.", side_content)
+	var resume_button := ui.gold_button("Resume", _close_panel, side_content, 44.0)
+	resume_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var save_button := ui.command_button("Save now", _save_now, side_content, 40.0)
+	save_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var update_btn: Button = ui.command_button("Update Game", _update_game, side_content, 40.0)
+	update_btn.tooltip_text = "Save the village and reload the latest build."
+	update_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for setting: Array in [["Sound On / Off", _toggle_sound]]:
+		var setting_button := ui.command_button(str(setting[0]), setting[1], side_content, 40.0)
+		setting_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	grid_button = ui.command_button("Grid: On" if show_grid else "Grid: Off", _toggle_grid, side_content, 40.0)
+	grid_button.tooltip_text = "Show or hide the 20x16 tile grid."
+	grid_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	power_button = ui.command_button("Battery saver: On" if battery_saver else "Battery saver: Off", _toggle_power, side_content, 40.0)
+	power_button.tooltip_text = "Cap at 30 fps to save battery."
+	power_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shadow_button = ui.command_button("Shadows: On" if shadows_on else "Shadows: Off", _toggle_shadows, side_content, 40.0)
+	shadow_button.tooltip_text = "Toggle sun shadows (biggest phone speedup)."
+	shadow_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var recenter_button := ui.command_button("Recenter camera", _recenter, side_content, 40.0)
+	recenter_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_label("Chronicle, research, defenses, doctrines, regions and Great Works are live. Closed time does not advance the village.", side_content)
+	ui.command_button("Mentor: On" if mentor_enabled else "Mentor: Off", _toggle_mentor, side_content)
+	ui.command_button("New Game...", _request_new_game, side_content).disabled = save_blocked
+
+
+func _enter_village() -> void:
+	started = true
+	sim.paused = paused or not focused
+	welcome.hide()
+	if not save_blocked:
+		sim.notice = _mentor_advice() if mentor_enabled else "Next / " + _objective_summary(true)
+	music.enter("night" if night else "day")
+	music.set_calm(sim.paused)
+	music.set_enabled(sound)
+	_refresh_hud()
+	if not sim.frontier.active.is_empty() and not is_instance_valid(battle_view):
+		_show_frontier_battle()
+
+
+func _mentor_advice() -> String:
+	if not mentor_enabled:
+		return "Advice is off. The Chronicle and building details remain available."
+	if sim.raid_warning or sim.raid_active:
+		return "The horn sounds. Repair the walls and let your defenders hold the Manor."
+	var quest: Dictionary = sim.quest_current()
+	if quest.is_empty():
+		return "Your Chronicle is written. Tend the village and explore the frontier."
+	for objective: Dictionary in quest["objectives"]:
+		if sim._objective_value(objective) < sim._objective_target(objective):
+			return "%s: %s" % [str(quest["name"]), str(objective.get("text", quest["text"]))]
+	return "The next page of the Chronicle is ready."
+
+
+func _prepare_expedition(region: String) -> void:
+	expedition_region = region
+	expedition_mode = "scout" if sim.territories.region_state(region) == "unseen" else "battle"
+	expedition_crew.clear()
+	var candidates: Array = sim.units.duplicate()
+	if expedition_mode == "scout": candidates.sort_custom(func(a: Dictionary, b: Dictionary): return int(a["type"] != "scout") < int(b["type"] != "scout"))
+	for unit: Dictionary in candidates:
+		var eligible: bool = sim.exploration.eligible(sim, unit) if expedition_mode == "scout" else unit["hp"] > 0.0 and sim.troop_specs[unit["type"]]["role"] == "combat" and not sim.unit_reserved(int(unit["id"]))
+		if eligible and expedition_crew.size() < (4 if expedition_mode == "scout" else 8):
+			expedition_crew.append(int(unit["id"]))
+	_open_panel("expedition")
+
+
+func _build_expedition() -> void:
+	ui.heading("Uncharted Expedition" if sim.territories.region_state(expedition_region) == "unseen" else str(sim.chronicle.region_data(expedition_region).get("name", "Expedition")), side_content)
+	ui.body("Choose up to four Wayfinders, Woodwards, Rangers or escorts. Costs 15 Food + 5 Gold. They muster at a gate or border and walk out; the Manor keeps running. Used provisions are not refunded." if expedition_mode == "scout" else "Choose up to eight defenders. Costs 20 Food and 10 Gold. Your village pauses while you are away; fallen defenders return recovering.", side_content)
+	for unit: Dictionary in sim.units:
+		if expedition_mode == "scout":
+			if not sim.exploration.eligible(sim, unit): continue
+		elif unit["hp"] <= 0.0 or sim.troop_specs[unit["type"]]["role"] != "combat" or sim.unit_reserved(int(unit["id"])): continue
+		var choice := CheckButton.new()
+		choice.text = "%s Lv%d / %.0f HP" % [str(unit["type"]).capitalize(), unit["level"], unit["hp"]]
+		choice.custom_minimum_size.y = 44.0
+		choice.button_pressed = int(unit["id"]) in expedition_crew
+		choice.toggled.connect(_choose_crew.bind(int(unit["id"])))
+		side_content.add_child(choice)
+	expedition_launch = ui.gold_button("Send Scouting Party" if expedition_mode == "scout" else "Enter Battle Map", _start_expedition, side_content)
+	expedition_feedback = ui.body("", side_content, 12)
+	_refresh_progression_panels()
+
+
+func _choose_crew(chosen: bool, id: int) -> void:
+	if chosen and id not in expedition_crew:
+		expedition_crew.append(id)
+	elif not chosen:
+		expedition_crew.erase(id)
+
+
+func _start_expedition() -> void:
+	if expedition_mode == "scout":
+		if sim.exploration.begin(sim, expedition_region, expedition_crew):
+			_close_panel()
+			_play_sfx("confirm")
+		_refresh_hud()
+		return
+	if sim.frontier.begin(sim, expedition_region, expedition_crew):
+		_close_panel()
+		_show_frontier_battle()
+	else:
+		_refresh_hud()
+
+
+func _show_frontier_battle() -> void:
+	_cancel_placement()
+	touches.clear()
+	left_pressed = false
+	left_dragged = false
+	panning = false
+	dragging = false
+	pinch_active = false
+	pinch_has_mid = false
+	var scene: PackedScene = load("res://scenes/frontier_battle.tscn")
+	battle_view = scene.instantiate()
+	battle_view.sim = sim
+	battle_view.model_factory = _model_factory
+	battle_view.return_requested.connect(_return_from_frontier)
+	battle_view.save_requested.connect(_save_now)
+	battle_view.pause_changed.connect(music.set_calm)
+	hide()
+	hud_root.hide()
+	sim.paused = true
+	tick_accumulator = 0.0
+	get_tree().root.add_child(battle_view)
+	music.set_mood("danger")
+	music.set_calm(false)
+
+
+func _return_from_frontier() -> void:
+	if not sim.frontier.settle(sim): return
+	battle_view.queue_free()
+	battle_view = null
+	show()
+	hud_root.show()
+	camera.make_current()
+	sim.paused = paused or not focused
+	_refresh_hud()
+	_save_now()
+
+
+func _toggle_mentor() -> void:
+	mentor_enabled = not mentor_enabled
+	mentor_button.text = "Mentor: On" if mentor_enabled else "Mentor: Off"
+	_save_settings()
+	if panel in ["mentor", "pause"]:
+		_open_panel(panel)
+	sim.notice = _mentor_advice()
+	_refresh_hud()
+
+
+func _request_new_game() -> void:
+	if save_blocked:
+		sim.notice = "New Game is blocked to protect the original save."
+		_refresh_hud()
+		return
+	reset_was_paused = paused
+	paused = true
+	reset_dialog.popup_centered(Vector2i(320, 180))
+
+
+func _cancel_new_game() -> void:
+	reset_dialog.hide()
+	paused = reset_was_paused
+
+
+func _confirm_new_game() -> void:
+	var fresh = Sim.new()
+	if save_blocked or not sim.frontier.active.is_empty() or not sim.exploration.active.is_empty() or (not no_save and (not sim.save_game(save_path + ".previous") or not fresh.save_game(save_path))):
+		_cancel_new_game()
+		sim.notice = "New Game cancelled. The current village and last save are unchanged."
+		_refresh_hud()
+		return
+	reset_dialog.hide()
+	_close_panel()
+	_cancel_placement()
+	for tween: Tween in effect_tweens:
+		tween.kill()
+	effect_tweens.clear()
+	for effect: Node in effect_nodes:
+		if is_instance_valid(effect): effect.queue_free()
+	effect_nodes.clear()
+	burst_pool.reset()
+	sim = fresh
+	selected_building = -1
+	selected_unit = -1
+	view_revision = -1
+	road_revision = -2
+	tick_accumulator = 0.0
+	save_accumulator = 0.0
+	banner_left = 0.0
+	banner_panel.hide()
+	alarm_latched = false
+	seen_raid_report = 0
+	for actor in actor_layer.get_children():
+		actor_layer.remove_child(actor)
+		actor.queue_free()
+	actors.clear()
+	_rebuild_buildings()
+	_update_actors(0.0)
+	_update_roads()
+	_recenter()
+	paused = false
+	_enter_village()
+
+
+func _open_pause() -> void:
+	paused = true
+	_open_panel("pause")
+
+
+func _choose_build(type_name: String) -> void:
+	_play_sfx("click")
+	build_type = type_name
+	moving_id = -1
+	paving = false
+	selected_building = -1
+	selected_unit = -1
+	preview_tile = Vector2i(9999, 9999)
+	placement_anchor = Vector2i(9999, 9999)
+	placement_row.clear()
+	more_sheet.hide()
+	_close_panel()
+	placement_box.show()
+	placement_label.text = "Place %s / %s the map" % [str(sim.building_specs[type_name]["name"]), _input_verb().to_lower()]
+	confirm_button.disabled = true
+	confirm_button.text = "Confirm Build"
+
+
+# Paving mode: live reasons come from the living system, and nothing is spent until confirm.
+func _toggle_pave() -> void:
+	if paving:
+		_cancel_placement()
+		return
+	_play_sfx("click")
+	paving = true
+	build_type = ""
+	moving_id = -1
+	selected_building = -1
+	selected_unit = -1
+	preview_tile = Vector2i(9999, 9999)
+	placement_anchor = Vector2i(9999, 9999)
+	placement_row.clear()
+	more_sheet.hide()
+	_close_panel()
+	placement_box.show()
+	placement_label.text = "Pave stone road / %s a worn dirt trail" % _input_verb().to_lower()
+	confirm_button.disabled = true
+	confirm_button.text = "Confirm Pave"
+
+
+func _placement_active() -> bool:
+	return paving or not build_type.is_empty()
+
+
+func _is_wall_row_mode() -> bool:
+	return moving_id < 0 and build_type in ["wall", "stonewall"]
+
+
+func _wall_row_tiles(a: Vector2i, b: Vector2i) -> Array[Vector2i]:
+	var out: Array[Vector2i] = []
+	if a.x > 9000 or b.x > 9000:
+		return out
+	var dx: int = b.x - a.x
+	var dy: int = b.y - a.y
+	if absi(dx) >= absi(dy):
+		var step_x: int = 1 if dx >= 0 else -1
+		for x in range(a.x, b.x + step_x, step_x):
+			out.append(Vector2i(x, a.y))
+	else:
+		var step_y: int = 1 if dy >= 0 else -1
+		for y in range(a.y, b.y + step_y, step_y):
+			out.append(Vector2i(a.x, y))
+	return out
+
+
+func _cost_times(cost: Dictionary, count: int) -> Dictionary:
+	var total: Dictionary = {}
+	for resource: Variant in cost:
+		total[resource] = int(cost[resource]) * count
+	return total
+
+
+func _placement_tiles() -> Array[Vector2i]:
+	if _is_wall_row_mode() and not placement_row.is_empty():
+		return placement_row
+	var out: Array[Vector2i] = []
+	if preview_tile.x < 9000:
+		out.append(preview_tile)
+	return out
+
+
+func _placement_reason() -> String:
+	if preview_tile.x > 9000:
+		return "%s a tile on the map" % _input_verb()
+	if paving:
+		return sim.living.pave_reason(sim, preview_tile)
+	if _is_wall_row_mode() and placement_row.size() > 1:
+		return sim.build_row_reason(build_type, placement_row)
+	return sim.build_reason(build_type, preview_tile.x, preview_tile.y, moving_id)
+
+
+func _ghost_tile(tile: Vector2i, size: int, valid: bool, tint: Color) -> void:
+	var centre := Vector2(tile) + Vector2.ONE * size * 0.5
+	var ghost: MeshInstance3D = _box(Vector3(size * TILE - 0.1, 0.14, size * TILE - 0.1), world_position(centre, 0.12), tint if valid else Color("d26c62"), ghost_layer)
+	var material: StandardMaterial3D = ghost.material_override
+	material.albedo_color.a = 0.65
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+
+
+func _preview() -> void:
+	if not _placement_active():
+		return
+	var reason: String = _placement_reason()
+	confirm_button.disabled = not reason.is_empty()
+	var tiles: Array[Vector2i] = _placement_tiles()
+	var row_count: int = tiles.size()
+	var headline: String = "Stone road" if paving else str(sim.building_specs[build_type]["name"])
+	var detail: String = _cost_text({"stone": int(sim.living.config["stone"]["pave_cost"])})
+	if not paving:
+		if moving_id >= 0:
+			detail = "Move here / no cost"
+		elif _is_wall_row_mode() and row_count > 1:
+			headline += " row ×%d" % row_count
+			detail = _cost_text(_cost_times(sim.building_cost(build_type), row_count))
+		else:
+			detail = _cost_text(sim.building_cost(build_type))
+	var coord: String = "tile %d, %d" % [preview_tile.x, preview_tile.y] if preview_tile.x < 9000 else "choose a tile"
+	placement_label.text = "%s  /  %s\n%s" % [headline, coord, reason if not reason.is_empty() else detail]
+	var signature: String = "%s/%s/%s/%s" % ["pave" if paving else build_type, str(tiles), preview_tile, reason]
+	if signature == ghost_signature:
+		return
+	ghost_signature = signature
+	for child in ghost_layer.get_children():
+		ghost_layer.remove_child(child)
+		child.queue_free()
+	if preview_tile.x > 9000:
+		return
+	if _is_wall_row_mode() and row_count > 1:
+		for tile: Vector2i in tiles:
+			_ghost_tile(tile, 1, reason.is_empty(), Color("93d78a"))
+		return
+	var size: int = 1 if paving else int(sim.building_specs[build_type]["size"])
+	_ghost_tile(preview_tile, size, reason.is_empty(), Color("b9bcc0") if paving else Color("93d78a"))
+
+
+func _confirm_placement() -> void:
+	if paving:
+		if sim.living.pave(sim, preview_tile):
+			_update_roads()
+			_refresh_hud()
+			_preview()
+		return
+	var success: bool = false
+	if _is_wall_row_mode() and placement_row.size() > 1:
+		success = sim.build_row(build_type, placement_row)
+	elif moving_id >= 0:
+		success = sim.move_building(moving_id, preview_tile.x, preview_tile.y)
+	else:
+		success = sim.build(build_type, preview_tile.x, preview_tile.y)
+	if success:
+		if build_type in ["wall", "stonewall", "gate"] and moving_id < 0:
+			preview_tile = Vector2i(9999, 9999)
+			placement_anchor = Vector2i(9999, 9999)
+			placement_row.clear()
+			ghost_signature = ""
+			confirm_button.disabled = true
+		else:
+			_cancel_placement()
+		_rebuild_buildings()
+	elif moving_id < 0:
+		_play_sfx("deny")
+	_preview()
+	_refresh_hud()
+
+
+func _cancel_placement() -> void:
+	build_type = ""
+	paving = false
+	moving_id = -1
+	preview_tile = Vector2i(9999, 9999)
+	placement_anchor = Vector2i(9999, 9999)
+	placement_row.clear()
+	ghost_signature = ""
+	confirm_button.text = "Confirm Build"
+	placement_box.hide()
+	for child in ghost_layer.get_children():
+		child.queue_free()
+
+
+func _collect_selected() -> void:
+	# With nothing selected the bar collects everywhere, which keeps the compact button useful.
+	if sim.get_building(selected_building).is_empty():
+		sim.collect_all()
+	else:
+		sim.collect(selected_building)
+		_open_panel("building")
+	_refresh_hud()
+
+
+func _collect_all() -> void:
+	sim.collect_all()
+	_refresh_hud()
+
+
+func _repair_all() -> void:
+	# Ruins (hp 0) count: after a lost raid they are exactly what must be rebuilt.
+	for b: Dictionary in sim.buildings:
+		if float(b.get("hp", 0.0)) < float(b.get("max_hp", 0.0)) and float(b.get("remaining", 0.0)) <= 0.0:
+			if float(sim.resources.get("wood", 0.0)) <= 0.0:
+				break
+			sim.repair(int(b["id"]))
+	_refresh_hud()
+
+
+# The bottom Build button turns into Upgrade while a building is selected, so a
+# tap on the village always offers the next thing to do with what was tapped.
+func _shop_pressed() -> void:
+	if sim.get_building(selected_building).is_empty():
+		_open_panel("build")
+	else:
+		_upgrade_selected()
+
+
+func _refresh_shop() -> void:
+	if nav_shop == null or not is_instance_valid(nav_shop):
+		return
+	var b: Dictionary = sim.get_building(selected_building)
+	if b.is_empty():
+		nav_shop.text = "Build"
+		nav_shop.disabled = false
+		nav_shop.tooltip_text = "Raise new structures"
+		return
+	nav_shop.text = "Upgrade"
+	var reason: String = sim.upgrade_reason(selected_building)
+	nav_shop.disabled = not reason.is_empty()
+	nav_shop.tooltip_text = reason if not reason.is_empty() else "Upgrade to tier %d" % (int(b["tier"]) + 1)
+
+
+func _upgrade_selected() -> void:
+	if sim.upgrade(selected_building):
+		_play_sfx("upgrade")
+		_poof(_tile_of_selected(), Color(0.95, 0.8, 0.4))
+		_rebuild_buildings()
+		_open_panel("building")
+		_refresh_hud()
+	else:
+		_play_sfx("deny")
+
+
+func _upgrade_wall_row() -> void:
+	var reason: String = sim.upgrade_wall_row_reason(selected_building)
+	if not reason.is_empty():
+		sim.notice = reason
+		_play_sfx("deny")
+		_refresh_hud()
+		return
+	var b: Dictionary = sim.get_building(selected_building)
+	var ids: Array[int] = sim.wall_row(selected_building)
+	wall_row_preview = {"id": selected_building, "ids": ids, "tier": int(b["tier"]), "cost": _cost_times(sim.building_cost(str(b["type"]), int(b["tier"]) + 1), ids.size())}
+	wall_row_marker.multimesh.instance_count = ids.size()
+	for index: int in ids.size():
+		wall_row_marker.multimesh.set_instance_transform(index, Transform3D(Basis.IDENTITY, world_position(sim.center(sim.get_building(ids[index])), 0.035)))
+	_open_panel("wall_row_upgrade")
+	wall_row_cancel_button.grab_focus()
+
+
+func _confirm_wall_row_upgrade() -> void:
+	if panel != "wall_row_upgrade" or wall_row_preview.is_empty():
+		return
+	var id: int = int(wall_row_preview["id"])
+	var ids: Array[int] = sim.wall_row(id)
+	var b: Dictionary = sim.get_building(id)
+	# Never substitute a shorter row or a different price for the shown preview.
+	var unchanged: bool = ids == wall_row_preview["ids"] and int(b.get("tier", -1)) == int(wall_row_preview["tier"])
+	if unchanged:
+		unchanged = _cost_times(sim.building_cost(str(b["type"]), int(b["tier"]) + 1), ids.size()) == wall_row_preview["cost"]
+	if unchanged and sim.upgrade_wall_row(id):
+		_play_sfx("upgrade")
+		_rebuild_buildings()
+	else:
+		if not unchanged: sim.notice = "Wall row changed. Preview the row again before upgrading."
+		_play_sfx("deny")
+	_open_panel("building")
+	_refresh_hud()
+
+
+func _repair_selected() -> void:
+	if sim.repair(selected_building):
+		_play_sfx("repair")
+		_poof(_tile_of_selected(), Color(0.5, 0.85, 0.5))
+		_rebuild_buildings()
+		_open_panel("building")
+	else:
+		_play_sfx("deny")
+
+
+func _tile_of_selected() -> Vector2i:
+	var b: Dictionary = sim.get_building(selected_building)
+	if b.is_empty():
+		return preview_tile
+	return Vector2i(int(b["x"]), int(b["y"]))
+
+
+func _move_selected() -> void:
+	var b: Dictionary = sim.get_building(selected_building)
+	if b.is_empty():
+		return
+	_choose_build(str(b["type"]))
+	moving_id = int(b["id"])
+	confirm_button.text = "Confirm Move"
+
+
+func _select_unit(id: int) -> void:
+	selected_unit = id
+	selected_building = -1
+	_open_panel("unit")
+	_update_marker()
+
+
+func _assign(unit_id: int, building_id: int) -> void:
+	sim.assign(unit_id, building_id)
+	_open_panel(panel)
+	_refresh_hud()
+
+
+func _hire(role: String) -> void:
+	sim.recruit(role)
+	_open_panel("people")
+	_refresh_hud()
+
+
+func _hold_selected() -> void:
+	var u: Dictionary = sim.get_unit(selected_unit)
+	if not u.is_empty():
+		sim.order_unit(selected_unit, float(u["x"]), float(u["y"]), true)
+
+
+func _resume_selected() -> void:
+	var u: Dictionary = sim.get_unit(selected_unit)
+	if not u.is_empty():
+		u["order"] = []
+		u["hold"] = false
+		sim.notice = "Duty resumed."
+
+
+func _train_selected() -> void:
+	sim.train(selected_unit)
+	_open_panel("unit")
+
+
+func _prestige_selected() -> void:
+	sim.prestige(selected_unit)
+	_open_panel("unit")
+	_refresh_hud()
+
+
+func _inspect_subject(type_name: String) -> void:
+	for building: Dictionary in sim.buildings:
+		if building["type"] == type_name:
+			selected_building = int(building["id"])
+			_open_panel("building")
+			return
+	_choose_build(type_name)
+
+
+func _deliver_objective(objective: Dictionary, contract_id: String = "") -> void:
+	var resource: String = objective["resource"]
+	var progress: float = sim._objective_value(objective) if contract_id.is_empty() else float(sim.chronicle.board_contract(contract_id).get("progress", 0.0))
+	var owed: int = int(sim._objective_target(objective) - progress)
+	if sim.deliver(resource, mini(owed, int(sim.resources.get(resource, 0.0)))):
+		sim._quest_tick()
+	_refresh_hud()
+
+
+func _test_raid() -> void:
+	sim.start_raid()
+	_close_panel()
+	_refresh_hud()
+
+
+func _save_now() -> void:
+	if save_blocked:
+		sim.notice = "Saving is blocked to protect the original save."
+	elif no_save:
+		sim.notice = "Saving is disabled in this preview."
+	elif sim.save_game(save_path):
+		sim.notice = "Village saved."
+	else:
+		sim.notice = "Save failed. Your last saved village is unchanged."
+	if is_instance_valid(battle_view):
+		battle_view.save_status.text = sim.notice
+		return
+	_refresh_hud()
+
+
+func _update_game() -> void:
+	# Live update: save the village, then reload so the newest
+	# deployed build boots. Web saves live in user:// (IndexedDB),
+	# so progress survives the refresh. Never reload on a failed save.
+	if not no_save and not save_blocked:
+		if sim.save_game(save_path):
+			sim.notice = "Village saved. Loading the latest build…"
+		else:
+			sim.notice = "Save failed. Update cancelled — your village is untouched."
+			_refresh_hud()
+			return
+	else:
+		sim.notice = "Saving is blocked. Update cancelled."
+		_refresh_hud()
+		return
+	_refresh_hud()
+	if OS.has_feature("web"):
+		JavaScriptBridge.eval("location.reload()")
+	else:
+		get_tree().reload_current_scene()
+
+
+func _toggle_day() -> void:
+	# Debug/test hook only; the sky is automatic and no button calls this.
+	night = not night
+	var target: float = 0.775 if not night else 0.2
+	cycle_offset = target * DAY_LENGTH - sim.elapsed
+	day_blend = target
+	last_blend = target
+	music.set_mood("night" if night else "day")
+	_apply_lighting()
+
+
+func _toggle_sound() -> void:
+	sound = not sound
+	sim.notice = "Sound on" if sound else "Sound off"
+	music.set_enabled(sound)
+	if wind.stream != null:
+		if sound and not wind.playing:
+			wind.play()
+		elif not sound:
+			wind.stop()
+	_save_settings()
+
+
+func _recenter() -> void:
+	target = Vector3.ZERO
+	yaw = 0.66
+	tilt = 0.75
+	zoom = 31
+	_camera_update()
+
+
+func _orbit_step(direction: float) -> void:
+	yaw += direction * PI / 8.0
+	_camera_update()
+
+
+func _orbit_left() -> void:
+	_orbit_step(-1.0)
+
+
+func _orbit_right() -> void:
+	_orbit_step(1.0)
+
+
+func _refresh_hud() -> void:
+	_refresh_frontier_map()
+	_pump_banner()
+	if build_cards.has("stone_quarry") and is_instance_valid(build_cards["stone_quarry"]):
+		build_cards["stone_quarry"].disabled = "stoneworking" not in sim.living.discoveries
+	if build_cards.has("bathhouse") and is_instance_valid(build_cards["bathhouse"]):
+		build_cards["bathhouse"].disabled = "village_medicine" not in sim.living.discoveries
+	if panel == "people" and roster_count != sim.units.size():
+		_open_panel("people")
+	for role in hire_buttons:
+		var reason: String = sim.recruit_reason(role)
+		hire_buttons[role].disabled = not reason.is_empty()
+		hire_buttons[role].tooltip_text = reason
+	for resource: String in resource_rows:
+		var cap: int = int(sim.storage_cap(resource))
+		var held: int = int(sim.resources.get(resource, 0))
+		if _is_small():
+			resource_rows[resource].text = "%s %d" % [RESOURCE_GLYPHS.get(resource, "*"), held]
+		else:
+			resource_rows[resource].text = "%s  %d / %d" % [resource.capitalize(), held, cap]
+		var gauge: ProgressBar = resource_bars[resource]
+		gauge.max_value = maxf(1.0, float(cap))
+		gauge.value = float(held)
+		resource_rows[resource].add_theme_color_override("font_color", UI.READY if held >= cap else UI.PAPER)
+	# Collect stays compact but glows amber when there is something to bank.
+	var bankable: bool = false
+	for b: Dictionary in sim.buildings:
+		if float(b.get("reserve", 0.0)) >= 1 and float(b.get("hp", 0.0)) > 0.0 and float(b.get("remaining", 0.0)) <= 0.0:
+			bankable = true
+			break
+	if collect_button != null and is_instance_valid(collect_button):
+		ui.paint_command(collect_button, "ready" if bankable else "normal")
+	if collect_all_button != null and is_instance_valid(collect_all_button):
+		collect_all_button.disabled = not bankable
+		collect_all_button.tooltip_text = "Collect from every workplace" if bankable else "Nothing to collect yet"
+		if bankable != collect_glow:
+			collect_glow = bankable
+			_paint_ring(collect_all_button, UI.READY if bankable else UI.SLATE, 56.0)
+	var repair_wood: int = 0
+	for b: Dictionary in sim.buildings:
+		if float(b.get("hp", 0.0)) < float(b.get("max_hp", 0.0)) and float(b.get("remaining", 0.0)) <= 0.0:
+			repair_wood += ceili((float(b["max_hp"]) - float(b["hp"])) / 15.0)
+	var repairable: bool = repair_wood > 0 and float(sim.resources.get("wood", 0.0)) > 0.0
+	if repair_all_button != null and is_instance_valid(repair_all_button):
+		repair_all_button.disabled = not repairable
+		repair_all_button.tooltip_text = "Repair every damaged structure (%d wood)" % repair_wood if repairable else "Nothing to repair"
+		if repairable != repair_glow:
+			repair_glow = repairable
+			_paint_ring(repair_all_button, UI.READY if repairable else UI.SLATE, 56.0)
+	hud.text = "Level %d    %d XP" % [sim.village_level(), sim.xp]
+	needs_label.text = sim.needs.summary(sim)
+	needs_label.add_theme_color_override("font_color", UI.PAPER if sim.needs.hunger == 0.0 else UI.READY)
+	var lower := 0
+	var upper := 1
+	for need: Variant in Sim.XP_LEVELS:
+		if sim.xp >= int(need):
+			lower = int(need)
+		else:
+			upper = int(need)
+			break
+	if upper <= lower:
+		upper = lower + 1
+	if level_bar != null and is_instance_valid(level_bar):
+		level_bar.max_value = maxf(1.0, float(upper - lower))
+		level_bar.value = clampf(float(sim.xp - lower), 0.0, maxf(1.0, float(upper - lower)))
+	var quest: Dictionary = sim.quest_current()
+	quest_label.text = _objective_summary()
+	if sim.raid_active:
+		var score: Dictionary = sim.home_raid.summary()
+		raid_hud.text = "Raid %d / %d/3 stars / %d%% / %s / %d raiders" % [sim.wave, score.get("stars", 0), score.get("destruction", 0), sim.raid_faction_name(), sim.enemies.size()]
+		raid_hud.tooltip_text = "Attackers: %s / %s\nLoot taken: %s" % [_raid_stars(int(score.get("stars", 0))), sim.raid_direction(), _cost_text(score.get("loot", {}))]
+		music.set_mood("danger")
+	elif sim.raid_warning:
+		raid_hud.text = "HORNS / %s / %.0fs" % [sim.raid_direction(), maxf(0.0, sim.next_raid_at - sim.elapsed)]
+		music.set_mood("tension")
+	else:
+		raid_hud.text = "Quiet / next horns in %.0fs" % maxf(0, sim.next_raid_at - sim.elapsed - 25)
+		music.set_mood("night" if night else "day")
+	# One horn tick on the rising edge of an alarm; the music mood already
+	# carries the sustained danger, so this never repeats while held.
+	var alarm: bool = sim.raid_active or sim.raid_warning
+	if alarm and not alarm_latched and started and sound:
+		_play_sfx("horn")
+	if alarm and not alarm_latched and started:
+		alarm_pulse.color = Color(0.55, 0.06, 0.09, 0.34) if sim.raid_active else Color(0.6, 0.38, 0.1, 0.3)
+		var pulse := create_tween()
+		pulse.tween_property(alarm_pulse, "color:a", 0.0, 1.8)
+	alarm_latched = alarm
+	music.set_calm(sim.paused)
+	if _is_small():
+		hud.text = "Lv%d" % sim.village_level()
+		quest_label.text = _objective_summary(true)
+		if not sim.raid_active and not sim.raid_warning:
+			raid_hud.text = "Horns in %.0fs" % maxf(0, sim.next_raid_at - sim.elapsed - 25)
+	_refresh_research()
+	_refresh_progression_panels()
+	if sim.raid_active or sim.raid_warning:
+		research_label.text = "Research waits until the alarm passes."
+	elif not sim.living.active.is_empty():
+		research_label.text = "Working / %s  %.0fs" % [str(sim.living.config["research"]["nodes"][sim.living.active]["name"]), sim.living.remaining]
+	else:
+		research_label.text = "Insight %d / %d" % [int(sim.living.insight), int(sim.living.config["research"]["insight_cap"])]
+	message.text = ("PAUSED / " if sim.paused else "") + sim.notice
+	toast_label.text = "◆ " + ("PAUSED / " if sim.paused else "") + sim.notice
+	toast_label.tooltip_text = sim.notice
+	repair_all_button.visible = repairable or sim.chronicle.act >= 3
+	_refresh_progressive_ui()
+	_refresh_shop()
+	_refresh_inspector()
+	_layout_ui()
+	if started and not is_instance_valid(battle_view) and not sim.home_raid.last.is_empty() and int(sim.home_raid.last["wave"]) > seen_raid_report:
+		seen_raid_report = int(sim.home_raid.last["wave"])
+		_open_panel("raid_report")
+
+
+func _refresh_research() -> void:
+	for id: Variant in research_buttons:
+		var key := str(id)
+		var node: Dictionary = sim.living.config["research"]["nodes"].get(key, {})
+		var button: Button = research_buttons[key]
+		if node.is_empty():
+			button.disabled = true
+			continue
+		var state := "READY"
+		if key in sim.living.discoveries:
+			state = "DONE"
+		elif sim.living.active == key:
+			state = "%.0fs LEFT" % sim.living.remaining
+		var reason: String = sim.living.research_reason(sim, key)
+		if state == "READY" and not reason.is_empty(): state = "LOCKED"
+		button.text = "%s\n%s / %d Insight" % [str(node["name"]), state, int(node["insight"])]
+		button.disabled = state != "READY" or not reason.is_empty()
+		button.tooltip_text = _research_cost(node) + "\n" + str(node["description"]) + ("\n" + reason if not reason.is_empty() else "")
+	for id: Variant in research_sheet_buttons:
+		var key := str(id)
+		var button: Button = research_sheet_buttons[key]
+		if not is_instance_valid(button):
+			continue
+		var node: Dictionary = sim.living.config["research"]["nodes"].get(key, {})
+		if node.is_empty():
+			continue
+		var state := "READY"
+		if key in sim.living.discoveries:
+			state = "DONE"
+		elif sim.living.active == key:
+			state = "%.0fs LEFT" % sim.living.remaining
+		var reason: String = sim.living.research_reason(sim, key)
+		if state == "READY" and not reason.is_empty():
+			state = "LOCKED"
+		button.text = "%s\n%s / %d Insight" % [str(node["name"]), state, int(node["insight"])]
+		button.disabled = state != "READY"
+		button.tooltip_text = str(node["description"]) if reason.is_empty() else reason
+
+
+func _refresh_progression_panels() -> void:
+	if panel == "expedition" and is_instance_valid(expedition_launch):
+		var reason: String = sim.exploration.reason(sim, expedition_region, expedition_crew) if expedition_mode == "scout" else sim.frontier.reason(sim, expedition_region, expedition_crew)
+		expedition_launch.disabled = not reason.is_empty()
+		expedition_feedback.text = reason
+	if panel == "board":
+		if shown_board_seed != sim.chronicle.board_seed:
+			_open_panel("board")
+		for id: String in contract_views:
+			var view: Dictionary = contract_views[id]
+			var contract: Dictionary = sim.chronicle.board_contract(id)
+			if contract.is_empty(): continue
+			var ready: bool = float(contract["progress"]) >= sim.chronicle.board_target(id)
+			view["progress"].text = "On the board / %d of %d" % [int(contract["progress"]), int(sim.chronicle.board_target(id))]
+			view["action"].text = "Claim" if ready else "In hand"
+			view["action"].disabled = not ready
+			ui.paint_command(view["action"], "gold" if ready else "normal")
+	if panel == "needs" and is_instance_valid(needs_summary):
+		needs_summary.text = sim.needs.summary(sim) + "\nProductivity %d%% / hunger %d%%" % [int(sim.needs.production_multiplier() * 100.0), int(sim.needs.hunger)]
+	if panel == "mentor" and is_instance_valid(mentor_hint):
+		mentor_hint.text = _mentor_advice()
+	if panel == "quests":
+		if str(sim.quest_current().get("id", "")) != shown_mission:
+			_open_panel("quests")
+		for row: Dictionary in mission_rows:
+			var objective: Dictionary = row["objective"]
+			var value: float = sim._objective_value(objective)
+			var goal: float = sim._objective_target(objective)
+			row["text"].text = "%s - %d/%d" % [str(objective.get("text", objective["kind"])), int(minf(value, goal)), int(goal)]
+			row["text"].add_theme_color_override("font_color", UI.PAPER if value >= goal else UI.EDGE)
+			row["mark"].text = "OK" if value >= goal else "-"
+			if row.has("action"):
+				row["action"].visible = value < goal
+				if objective["kind"] == "recruit": row["action"].disabled = not sim.recruit_reason(str(objective["types"][0])).is_empty()
+	if panel != "tech":
+		return
+	tech_summary.text = "Insight %d / %d / tier %d. Research pauses during an alarm." % [int(sim.living.insight), int(sim.living.config["research"]["insight_cap"]), sim.chronicle.current_tier()]
+	for id: String in tech_node_buttons:
+		var row: Dictionary = tech_node_buttons[id]
+		var reason: String = sim.living.research_reason(sim, id)
+		var done: bool = id in sim.living.discoveries
+		var active: bool = sim.living.active == id
+		row["stamp"].text = "STAMPED" if done else ("%.0fs" % sim.living.remaining if active else ("READY" if reason.is_empty() else "SEALED"))
+		row["stamp"].add_theme_color_override("font_color", ui.crest_color("gold" if done else ("ready" if active or reason.is_empty() else "iron")))
+		row["reason"].text = reason
+		row["reason"].visible = not reason.is_empty() and not done and not active
+		row["action"].visible = not done and not active
+		row["action"].disabled = not reason.is_empty()
+		row["action"].tooltip_text = reason
+
+
+var BANNER_HOLD: float = 7.0
+var BANNER_FADE: float = 0.45
+
+# Story presentation: portrait + parchment plate, retracts on its own, never
+# blocks a control, and the objective always stays reachable in the mission UI.
+func _pump_banner() -> void:
+	if banner_left > 0.0:
+		banner_left -= 0.25
+		var alpha: float = clampf(banner_left / BANNER_FADE, 0.0, 1.0) if banner_left < BANNER_FADE else 1.0
+		banner_panel.modulate = Color(1, 1, 1, alpha)
+		if banner_left <= 0.0:
+			banner_panel.hide()
+		return
+	if sim.chronicle.banner_count() == 0 or not started:
+		return
+	var entry: Dictionary = sim.chronicle.take_banner()
+	if entry.is_empty():
+		return
+	banner_label.text = str(entry.get("line", ""))
+	banner_tooltip(str(entry.get("character", "")))
+	banner_panel.show()
+	banner_panel.modulate = Color(1, 1, 1, 0)
+	banner_left = BANNER_HOLD
+
+
+func banner_tooltip(character: String) -> void:
+	var initials: Label = null
+	for child in story_banner.get_children():
+		if child is Label:
+			initials = child
+	if initials != null and not character.is_empty():
+		initials.text = _initials_for(character)
+		story_banner.tooltip_text = character
+
+
+func _initials_for(character: String) -> String:
+	var letters: String = ""
+	for word in character.split(" "):
+		if not word.is_empty():
+			letters += word.substr(0, 1)
+		if letters.length() >= 2:
+			break
+	return letters.to_upper() if not letters.is_empty() else "M"
+
+
+func _exit_tree() -> void:
+	sfx.stop()
+	wind.stop()
+	for player in sfx_pool:
+		player.stop()
+
+
+func _setup_audio() -> void:
+	# Root fix: sfx lived outside the tree, so every effect errored silently.
+	var bus: int = AudioServer.bus_count
+	for i in AudioServer.bus_count:
+		if AudioServer.get_bus_name(i) == "SFX":
+			bus = i
+	if bus == AudioServer.bus_count:
+		AudioServer.add_bus(AudioServer.bus_count)
+		AudioServer.set_bus_name(AudioServer.bus_count - 1, "SFX")
+		bus = AudioServer.bus_count - 1
+	sfx.bus = "SFX"
+	add_child(sfx)
+	for i in 3:
+		var player := AudioStreamPlayer.new()
+		player.bus = "SFX"
+		add_child(player)
+		sfx_pool.append(player)
+	# Looping wind bed, mixed low under everything.
+	var noise := PackedByteArray()
+	noise.resize(66150 * 2)
+	var brown: float = 0.0
+	for i in 66150:
+		brown = (brown + 0.02 * (randf() * 2.0 - 1.0)) / 1.02
+		noise.encode_s16(i * 2, int(clampf(brown * 2.4, -1.0, 1.0) * 32767.0))
+	var bed := AudioStreamWAV.new()
+	bed.format = AudioStreamWAV.FORMAT_16_BITS
+	bed.mix_rate = 22050
+	bed.data = noise
+	bed.loop_mode = AudioStreamWAV.LOOP_FORWARD
+	bed.loop_end = 66150
+	wind.stream = bed
+	wind.bus = "SFX"
+	wind.volume_db = -30.0
+	add_child(wind)
+	if sound:
+		wind.play()
+
+
+# One renderer for the whole kit: notes mix sine sweeps (f0->f1 Hz) or
+# filtered noise hits, each with fast attack + exp decay. Cached by kind.
+func _sfx_render(kind: String) -> AudioStreamWAV:
+	if sfx_cache.has(kind):
+		return sfx_cache[kind]
+	var kit: Dictionary = {
+		"click": [{"f0": 1250.0, "f1": 900.0, "dur": 0.07, "vol": 0.35}],
+		"confirm": [{"f0": 660.0, "f1": 660.0, "dur": 0.09, "vol": 0.4}, {"f0": 880.0, "f1": 880.0, "dur": 0.14, "vol": 0.4, "at": 0.08}],
+		"collect": [{"f0": 880.0, "f1": 880.0, "dur": 0.08, "vol": 0.35}, {"f0": 1318.0, "f1": 1318.0, "dur": 0.16, "vol": 0.35, "at": 0.07}],
+		"upgrade": [{"f0": 440.0, "f1": 880.0, "dur": 0.22, "vol": 0.4}],
+		"repair": [{"f0": 190.0, "f1": 120.0, "dur": 0.13, "vol": 0.5}, {"dur": 0.06, "vol": 0.25, "noise": true}],
+		"horn": [{"f0": 98.0, "f1": 98.0, "dur": 0.85, "vol": 0.55, "slow": true}, {"f0": 147.0, "f1": 147.0, "dur": 0.85, "vol": 0.35, "slow": true, "at": 0.03}],
+		"deny": [{"f0": 170.0, "f1": 110.0, "dur": 0.16, "vol": 0.4, "square": true}],
+		"chirp": [{"f0": 4200.0, "f1": 4600.0, "dur": 0.05, "vol": 0.12}, {"f0": 4200.0, "f1": 4400.0, "dur": 0.05, "vol": 0.1, "at": 0.08}, {"f0": 4400.0, "f1": 4200.0, "dur": 0.06, "vol": 0.1, "at": 0.16}],
+	}
+	var notes: Array = kit.get(kind, kit["click"])
+	var total: float = 0.0
+	for note in notes:
+		total = maxf(total, float(note.get("at", 0.0)) + float(note["dur"]))
+	var count: int = maxi(1, int(total * 22050.0))
+	var bytes := PackedByteArray()
+	bytes.resize(count * 2)
+	for note in notes:
+		var start: int = int(float(note.get("at", 0.0)) * 22050.0)
+		var attack: float = 0.25 if bool(note.get("slow", false)) else 0.012
+		var phase: float = 0.0
+		for i in int(float(note["dur"]) * 22050.0):
+			var t: float = float(i) / 22050.0
+			var sample: float
+			if bool(note.get("noise", false)):
+				sample = randf() * 2.0 - 1.0
+			else:
+				var freq: float = lerpf(float(note["f0"]), float(note["f1"]), t / maxf(float(note["dur"]), 0.001))
+				phase += TAU * freq / 22050.0
+				sample = sin(phase)
+				if bool(note.get("square", false)):
+					sample = signf(sample) * 0.6
+			var env: float = float(note["vol"]) * minf(t / attack, 1.0) * exp(-t / maxf(float(note["dur"]) * (0.9 if bool(note.get("slow", false)) else 0.35), 0.02))
+			var slot: int = (start + i) * 2
+			if slot + 1 < bytes.size():
+				bytes.encode_s16(slot, clampi(int(bytes.decode_s16(slot) + sample * env * 32767.0), -32768, 32767))
+	var stream := AudioStreamWAV.new()
+	stream.format = AudioStreamWAV.FORMAT_16_BITS
+	stream.mix_rate = 22050
+	stream.data = bytes
+	sfx_cache[kind] = stream
+	return stream
+
+
+func _play_sfx(kind: String) -> void:
+	if not sound or sfx_pool.is_empty():
+		return
+	var player: AudioStreamPlayer = sfx_pool[sfx_index % sfx_pool.size()]
+	sfx_index += 1
+	player.stream = _sfx_render(kind)
+	player.volume_db = -13.0 if kind != "horn" else -8.0
+	player.pitch_scale = randf_range(0.97, 1.03) if kind in ["click", "collect"] else 1.0
+	player.play()
+
+
+func _poof(tile: Vector2i, color: Color) -> void:
+	# Juice for raise/upgrade/repair: a dust box that swells and clears.
+	# Capped with the other transient effects; decoration only.
+	if effect_nodes.size() + burst_pool.active_count() >= EFFECT_LIMIT or tile.x > 9000:
+		return
+	var puff: MeshInstance3D = _box(Vector3(TILE * 0.9, 0.5, TILE * 0.9), world_position(Vector2(tile) + Vector2.ONE * 0.5, 0.35), color)
+	puff.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var material: StandardMaterial3D = puff.material_override
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.albedo_color.a = 0.7
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	effect_nodes.append(puff)
+	var tween: Tween = _effect_tween()
+	tween.set_parallel(true)
+	tween.tween_property(puff, "scale", Vector3(1.7, 2.2, 1.7), 0.45).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_property(material, "albedo_color:a", 0.0, 0.45)
+	tween.chain().tween_callback(puff.queue_free)
+
+
+var supply_cart: Node3D
+var supply_cart_t: float = 0.0
+var supply_cart_dir: float = 1.0
+
+
+# One representative supply cart rolls between the Hall and the home border
+# toward the nearest connected outpost while the village runs. Single capped
+# node, no AI, no save footprint; hidden whenever no line is connected.
+func _update_supply_cart(delta: float) -> void:
+	var nearest: String = ""
+	var best: float = INF
+	var home := Vector2(sim.territories.manor_origin) + Vector2(sim.territories.starter_bounds.get_center())
+	for region: String in sim.territories.regions:
+		if sim.supply_state(region) != "CONNECTED":
+			continue
+		var gap: float = home.distance_squared_to(Vector2(sim.territories.region_data(region)["world_position"]))
+		if gap < best:
+			best = gap
+			nearest = region
+	if not started or sim.paused or nearest.is_empty():
+		if is_instance_valid(supply_cart):
+			supply_cart.hide()
+		return
+	if not is_instance_valid(supply_cart):
+		supply_cart = Node3D.new()
+		_box(Vector3(1.3, 0.5, 0.8), Vector3.ZERO, Color("5a4630"), supply_cart)
+		_box(Vector3(0.9, 0.4, 0.6), Vector3(0, 0.45, 0), Color("8a764f"), supply_cart)
+		actor_layer.add_child(supply_cart)
+	supply_cart.show()
+	var hall: Dictionary = sim._hall()
+	if hall.is_empty():
+		supply_cart.hide()
+		return
+	var from: Vector3 = world_position(sim.center(hall), 0.25)
+	var outward := Vector2(sim.territories.region_data(nearest)["world_position"]) - home
+	if outward.length() < 0.01:
+		supply_cart.hide()
+		return
+	var bounds: Rect2i = sim.territories.current_playable_bounds()
+	var edge := Vector2(sim.center(hall))
+	for step: int in 64:
+		var probe: Vector2 = edge + outward.normalized() * 0.5
+		if not sim.territories.can_unit_enter_tile(Vector2i(floori(probe.x), floori(probe.y))):
+			break
+		edge = probe
+	var to: Vector3 = world_position(edge, 0.25)
+	supply_cart_t += supply_cart_dir * delta / maxf(1.0, from.distance_to(to) / 3.0)
+	if supply_cart_t >= 1.0:
+		supply_cart_t = 1.0
+		supply_cart_dir = -1.0
+	elif supply_cart_t <= 0.0:
+		supply_cart_t = 0.0
+		supply_cart_dir = 1.0
+	supply_cart.position = from.lerp(to, supply_cart_t)
+	var face: Vector3 = (to - from) * supply_cart_dir
+	if face.length_squared() > 0.0001:
+		supply_cart.rotation.y = atan2(face.x, face.z)
+
+
+func _consume_events() -> void:
+	for index in range(effect_tweens.size() - 1, -1, -1):
+		if not effect_tweens[index].is_valid(): effect_tweens.remove_at(index)
+	for index in range(effect_nodes.size() - 1, -1, -1):
+		if not is_instance_valid(effect_nodes[index]):
+			effect_nodes.remove_at(index)
+	for event: Dictionary in sim.events:
+		# Effects are decoration only; the cap keeps a busy raid from flooding the scene.
+		if effect_nodes.size() + burst_pool.active_count() >= EFFECT_LIMIT:
+			break
+		if event.get("kind") == "collect":
+			var label := Label3D.new()
+			label.text = "+%d %s" % [event["amount"], str(event["resource"]).capitalize()]
+			label.modulate = GOLD
+			label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			label.font_size = 42
+			label.pixel_size = 0.014
+			label.position = world_position(Vector2(float(event["x"]), float(event["y"])), 3.5)
+			add_child(label)
+			effect_nodes.append(label)
+			var tween: Tween = _effect_tween()
+			tween.tween_property(label, "position:y", label.position.y + 2, 1.5)
+			tween.parallel().tween_property(label, "modulate:a", 0.0, 1.5)
+			tween.tween_callback(label.queue_free)
+			if sound:
+				_play_sfx("collect")
+		elif event.get("kind") == "shot":
+			var from_point: Vector3 = world_position(Vector2(float(event["from_x"]), float(event["from_y"])), 1.8)
+			var to_point: Vector3 = world_position(Vector2(float(event["x"]), float(event["y"])), 1)
+			var projectile: MeshInstance3D = _box(Vector3(0.09, 0.09, 0.35), from_point, GOLD)
+			effect_nodes.append(projectile)
+			var tween: Tween = _effect_tween()
+			tween.tween_property(projectile, "position", to_point, 0.16)
+			tween.tween_callback(projectile.queue_free)
+			tween.tween_callback(_impact_burst.bind(to_point))
+		elif event.get("kind") == "hit":
+			if event.has("amount"):
+				var hit_label := Label3D.new()
+				hit_label.text = "-%d" % int(event.get("amount", 0))
+				hit_label.modulate = Color("ff8b78") if bool(event.get("friendly", false)) else Color("f6d58a")
+				hit_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+				hit_label.font_size = 28
+				hit_label.pixel_size = 0.012
+				hit_label.position = world_position(Vector2(float(event["x"]), float(event["y"])), 2.0)
+				add_child(hit_label)
+				effect_nodes.append(hit_label)
+				var hit_tween: Tween = _effect_tween()
+				hit_tween.tween_property(hit_label, "position:y", hit_label.position.y + 0.9, 0.55)
+				hit_tween.parallel().tween_property(hit_label, "modulate:a", 0.0, 0.55)
+				hit_tween.tween_callback(hit_label.queue_free)
+			else:
+				var at: Vector3 = world_position(Vector2(float(event["x"]), float(event["y"])), 1.2)
+				_impact_burst(at, GOLD if str(event.get("side", "home")) == "home" else UI.BLOOD, 6, 0.8)
+		elif event.get("kind") == "defeat":
+			var down_label := Label3D.new()
+			down_label.text = "DOWN"
+			down_label.modulate = Color("ff8b78") if bool(event.get("friendly", false)) else Color("f6d58a")
+			down_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			down_label.font_size = 34
+			down_label.pixel_size = 0.012
+			down_label.position = world_position(Vector2(float(event["x"]), float(event["y"])), 2.0)
+			add_child(down_label)
+			effect_nodes.append(down_label)
+			var down_tween: Tween = _effect_tween()
+			down_tween.tween_property(down_label, "position:y", down_label.position.y + 0.9, 0.55)
+			down_tween.parallel().tween_property(down_label, "modulate:a", 0.0, 0.55)
+			down_tween.tween_callback(down_label.queue_free)
+		elif event.get("kind") == "fall":
+			var rest: Vector3 = world_position(Vector2(float(event["x"]), float(event["y"])), 0.6)
+			_impact_burst(rest, UI.PAPER, 12, 1.0, true)
+		elif event.get("kind") == "destroyed":
+			var rubble: Vector3 = world_position(Vector2(float(event["x"]), float(event["y"])), 1.0)
+			_impact_burst(rubble, Color("9aa0ad"), 16, 1.6)
+			_impact_burst(rubble, GOLD, 6, 1.0)
+		elif event.get("kind") == "raid_result":
+			_show_combat_banner("THE MANOR STANDS" if bool(event.get("victory", false)) else "THE MANOR FELL", bool(event.get("victory", false)))
+	sim.events.clear()
+	_pause_effects(sim.paused)
+
+
+func _impact_burst(at: Vector3, tint: Color = GOLD, count: int = 8, size: float = 1.0, rise: bool = false) -> void:
+	if effect_nodes.size() + burst_pool.active_count() >= EFFECT_LIMIT or not started:
+		return
+	burst_pool.spawn(at, tint, count, size, rise)
+
+
+func _effect_tween() -> Tween:
+	var tween := create_tween()
+	var id: int = tween.get_instance_id()
+	effect_tweens.append(tween)
+	# Capture only the ID so cancelling cannot leave a tween/callback reference cycle.
+	tween.finished.connect(func(): effect_tweens.erase(instance_from_id(id)), CONNECT_ONE_SHOT)
+	if sim.paused: tween.pause()
+	return tween
+
+
+func _pause_effects(value: bool) -> void:
+	if burst_pool.paused == value: return
+	burst_pool.paused = value
+	for tween: Tween in effect_tweens:
+		if not tween.is_valid(): continue
+		if value: tween.pause()
+		elif not tween.is_running(): tween.play()
+
+
+func _show_combat_banner(text: String, positive: bool) -> void:
+	combat_banner.text = text
+	combat_banner.add_theme_color_override("font_color", UI.READY if positive else UI.BLOOD)
+	combat_banner.modulate = Color(1, 1, 1, 1)
+	combat_banner.show()
+	var tween := create_tween()
+	tween.tween_interval(1.1)
+	tween.tween_property(combat_banner, "modulate:a", 0.0, 0.55)
+	tween.tween_callback(combat_banner.hide)
+
+
+func _process(delta: float) -> void:
+	if is_instance_valid(battle_view):
+		_pause_effects(true)
+		sim.paused = true
+		return
+	_update_weather(delta)
+	sim.paused = not started or paused or panel == "wall_row_upgrade" or (not focused and capture_path.is_empty())
+	_pause_effects(sim.paused)
+	# The sky runs itself: an 8-minute cycle (long night, short day) with
+	# dawn/dusk blends. No in-game control changes it any more.
+	if started:
+		day_blend = _day_blend()
+		if absf(day_blend - last_blend) > 0.01:
+			last_blend = day_blend
+			night = day_blend < 0.5
+			_apply_lighting()
+	if not sim.paused:
+		tick_accumulator += minf(delta, 0.25)
+		while tick_accumulator >= 0.05:
+			var spike_start: int = Time.get_ticks_usec() if spike_active else 0
+			sim.tick(0.05)
+			if spike_active:
+				spike_worst_tick = maxf(spike_worst_tick, float(Time.get_ticks_usec() - spike_start) / 1000.0)
+			tick_accumulator -= 0.05
+		save_accumulator += delta
+		if save_accumulator >= 5 and not no_save and not save_blocked:
+			if not sim.save_game(save_path):
+				sim.notice = "Autosave failed. Open Pause / Save to retry."
+			save_accumulator = 0
+	else:
+		tick_accumulator = 0
+	if view_revision != sim.revision:
+		_rebuild_buildings()
+	_update_roads()
+	lamp_accumulator += delta
+	if night and lamp_accumulator >= (0.20 if battery_saver else 0.10):
+		_flicker_lamps()
+		lamp_accumulator = 0.0
+	else:
+		for shade in clouds:
+			if is_instance_valid(shade):
+				shade.position.x += delta * 0.7
+				if shade.position.x > 44.0:
+					shade.position.x = -44.0
+	if started and not sim.paused:
+		cricket_in -= delta
+		if cricket_in <= 0.0:
+			cricket_in = randf_range(3.0, 8.0)
+			if night:
+				_play_sfx("chirp")
+	actor_accumulator += delta
+	var actor_step: float = 0.08 if battery_saver else 0.05
+	if actor_accumulator >= actor_step:
+		var spike_actors_start: int = Time.get_ticks_usec() if spike_active else 0
+		_update_actors(actor_accumulator)
+		if spike_active:
+			spike_worst_actors = maxf(spike_worst_actors, float(Time.get_ticks_usec() - spike_actors_start) / 1000.0)
+		actor_accumulator = 0.0
+	if spike_active:
+		spike_next -= delta
+		if spike_next <= 0.0:
+			spike_next = 1.0
+			spike_lines.append("t=%.0f fps=%d worst_tick_ms=%.2f worst_actors_ms=%.2f enemies=%d actors=%d raid=%s" % [
+				Time.get_ticks_msec() / 1000.0, Engine.get_frames_per_second(),
+				spike_worst_tick, spike_worst_actors, sim.enemies.size(), actors.size(),
+				"active" if sim.raid_active else ("warn" if sim.raid_warning else "quiet")])
+			spike_worst_tick = 0.0
+			spike_worst_actors = 0.0
+			if spike_lines.size() >= 5:
+				var f: FileAccess
+				if FileAccess.file_exists("res://raid_start.log"):
+					f = FileAccess.open("res://raid_start.log", FileAccess.READ_WRITE)
+					if f != null:
+						f.seek_end()
+				else:
+					f = FileAccess.open("res://raid_start.log", FileAccess.WRITE)
+				if f != null:
+					f.store_string("\n".join(spike_lines) + "\n")
+				spike_lines.clear()
+	detail_accumulator += delta
+	if detail_accumulator >= (0.10 if battery_saver else 0.05):
+		details.update(self, detail_accumulator)
+		detail_accumulator = 0.0
+	_consume_events()
+	_update_supply_cart(delta)
+	ui_accumulator += delta
+	if ui_accumulator >= 0.25:
+		ui_accumulator = 0
+		_refresh_hud()
+		_preview()
+	if started and not paused:
+		var orbit: float = float(Input.is_physical_key_pressed(KEY_E)) - float(Input.is_physical_key_pressed(KEY_Q))
+		var pan := Vector2(float(Input.is_physical_key_pressed(KEY_D)) - float(Input.is_physical_key_pressed(KEY_A)), float(Input.is_physical_key_pressed(KEY_S)) - float(Input.is_physical_key_pressed(KEY_W)))
+		var elevation: float = float(Input.is_physical_key_pressed(KEY_R)) - float(Input.is_physical_key_pressed(KEY_F))
+		if orbit != 0 or pan != Vector2.ZERO or elevation != 0:
+			yaw += orbit * delta
+			tilt = clampf(tilt + elevation * delta * 0.4, 0.3, 1.25)
+			target += Vector3(cos(yaw) * pan.x + sin(yaw) * pan.y, 0, -sin(yaw) * pan.x + cos(yaw) * pan.y) * delta * 12
+			_camera_update()
+
+
+func pick_ground(screen: Vector2) -> Vector2:
+	var origin: Vector3 = camera.project_ray_origin(screen)
+	var direction: Vector3 = camera.project_ray_normal(screen)
+	if absf(direction.y) < 0.00001:
+		return Vector2(-1, -1)
+	var t: float = -origin.y / direction.y
+	if t < 0:
+		return Vector2(-1, -1)
+	var point: Vector3 = origin + direction * t - MAP_ORIGIN
+	return Vector2(point.x, point.z) / TILE
+
+
+func _point_hits_ui(point: Vector2) -> bool:
+	for control: Control in [welcome, sidebar, more_sheet, bottom, left_dock, resource_stack, placement_box]:
+		if is_instance_valid(control) and control.visible and control.get_global_rect().has_point(point):
+			return true
+	return false
+
+
+func _touch_pair() -> Array[Vector2]:
+	var keys: Array = touches.keys()
+	keys.sort()
+	var pair: Array[Vector2] = []
+	for key: Variant in keys:
+		pair.append(touches[key])
+		if pair.size() == 2:
+			break
+	return pair
+
+
+func _map_click(screen: Vector2) -> void:
+	var point: Vector2 = pick_ground(screen)
+	var tile := Vector2i(floori(point.x), floori(point.y))
+	if not _placement_active():
+		var nearest: int = -1
+		var distance: float = 30.0 if _is_small() else 18.0
+		for unit: Dictionary in sim.units:
+			if sim.exploration.offsite(int(unit["id"])): continue
+			var body: Vector2 = camera.unproject_position(world_position(sim.position_of(unit), 0.8))
+			var gap: float = body.distance_to(screen)
+			if gap < distance:
+				nearest = int(unit["id"])
+				distance = gap
+		if nearest >= 0:
+			_select_unit(nearest)
+			return
+	if not sim.territories.can_unit_enter_tile(tile):
+		return
+	if _placement_active():
+		preview_tile = tile
+		if _is_wall_row_mode():
+			placement_anchor = tile
+			placement_row.assign([tile])
+		_preview()
+		return
+	var chosen_id: int = -1
+	var chosen_distance: float = INF
+	var radius: float = _selection_radius()
+	for u: Dictionary in sim.units:
+		if sim.exploration.offsite(int(u["id"])): continue
+		var p: Vector2 = camera.unproject_position(world_position(sim.position_of(u), 0.8))
+		var distance: float = p.distance_to(screen)
+		if distance < radius and distance < chosen_distance:
+			chosen_distance = distance
+			chosen_id = int(u["id"])
+	if chosen_id >= 0:
+		_select_unit(chosen_id)
+		return
+	for b: Dictionary in sim.buildings:
+		var bounds := Rect2(Vector2(float(b["x"]), float(b["y"])), Vector2.ONE * int(b["size"]))
+		if bounds.has_point(point):
+			selected_building = int(b["id"])
+			selected_unit = -1
+			_update_marker()
+			_open_panel("building")
+			return
+	if selected_unit >= 0:
+		sim.order_unit(selected_unit, point.x, point.y)
+		sim.notice = "Marching orders sent."
+	else:
+		selected_building = -1
+		_update_marker()
+		_close_panel()
+
+
+func _input(event: InputEvent) -> void:
+	if is_instance_valid(battle_view):
+		return
+	if event is InputEventMouseButton and not event.pressed:
+		if event.button_index == MOUSE_BUTTON_RIGHT:
+			dragging = false
+		if event.button_index == MOUSE_BUTTON_MIDDLE:
+			panning = false
+		if event.button_index == MOUSE_BUTTON_LEFT and left_pressed:
+			if not left_dragged and get_viewport().gui_get_hovered_control() == null:
+				_map_click(event.position)
+			left_pressed = false
+	if event is InputEventScreenTouch:
+		if not touch_mode:
+			touch_mode = true
+			_refresh_input_copy()
+		if event.pressed:
+			if _point_hits_ui(event.position):
+				return
+			touches[event.index] = event.position
+			if touches.size() >= 2:
+				_pinch_begin()
+			elif touches.size() == 1:
+				left_pressed = true
+				left_dragged = false
+				press_point = event.position
+				last_pointer = event.position
+		else:
+			var was_world: bool = touches.has(event.index)
+			if not was_world:
+				return
+			touches.erase(event.index)
+			if touches.size() >= 2:
+				_pinch_begin()
+			else:
+				pinch_has_mid = false
+				pinch_dist = 0.0
+				pinch_active = false
+			if touches.is_empty():
+				if left_pressed and not left_dragged and not _point_hits_ui(event.position):
+					_map_click(event.position)
+				left_pressed = false
+				left_dragged = false
+			elif touches.size() == 1:
+				_pinch_rebase_single()
+		return
+	if event is InputEventScreenDrag:
+		if not touches.has(event.index):
+			return
+		touches[event.index] = event.position
+		if touches.size() >= 2 and pinch_active:
+			_pinch_update()
+		elif touches.size() == 1 and left_pressed:
+			_drag_map(event.position)
+		return
+
+
+func _pinch_begin() -> void:
+	var pts: Array[Vector2] = _touch_pair()
+	if pts.size() < 2:
+		return
+	var a: Vector2 = pts[0]
+	var b: Vector2 = pts[1]
+	pinch_dist = maxf(a.distance_to(b), 1.0)
+	pinch_zoom = zoom
+	pinch_mid = (a + b) * 0.5
+	pinch_angle = atan2(b.y - a.y, b.x - a.x)
+	pinch_yaw = yaw
+	pinch_has_mid = false
+	pinch_active = true
+	left_pressed = false
+	left_dragged = true
+
+
+func _pinch_update() -> void:
+	var pts: Array[Vector2] = _touch_pair()
+	if pts.size() < 2 or pinch_zoom <= 0.0:
+		return
+	var a: Vector2 = pts[0]
+	var b: Vector2 = pts[1]
+	var cur_dist: float = maxf(a.distance_to(b), 1.0)
+	zoom = clampf(pinch_zoom * pinch_dist / cur_dist, 12, 55)
+	var cur_angle: float = atan2(b.y - a.y, b.x - a.x)
+	yaw = pinch_yaw - wrapf(cur_angle - pinch_angle, -PI, PI)
+	var mid: Vector2 = (a + b) * 0.5
+	if pinch_has_mid:
+		var movement: Vector2 = pick_ground(pinch_mid) - pick_ground(mid)
+		target += Vector3(movement.x * TILE, 0, movement.y * TILE)
+	pinch_mid = mid
+	pinch_has_mid = true
+	_camera_update()
+	last_pointer = mid
+
+
+func _pinch_rebase_single() -> void:
+	for key in touches.keys():
+		last_pointer = touches[key]
+		press_point = touches[key]
+	left_pressed = true
+	left_dragged = true
+
+
+func _drag_map(pointer: Vector2) -> void:
+	if not left_pressed:
+		return
+	if _placement_active():
+		var point: Vector2 = pick_ground(pointer)
+		var tile := Vector2i(floori(point.x), floori(point.y))
+		preview_tile = tile
+		if _is_wall_row_mode():
+			if placement_anchor.x > 9000:
+				var start_point: Vector2 = pick_ground(press_point)
+				placement_anchor = Vector2i(floori(start_point.x), floori(start_point.y))
+			placement_row = _wall_row_tiles(placement_anchor, tile)
+			if pointer.distance_to(press_point) > _touch_slop():
+				left_dragged = true
+		_preview()
+	elif pointer.distance_to(press_point) > _touch_slop() or left_dragged:
+		left_dragged = true
+		var movement: Vector2 = pick_ground(last_pointer) - pick_ground(pointer)
+		target += Vector3(movement.x * TILE, 0, movement.y * TILE)
+		_camera_update()
+	last_pointer = pointer
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if is_instance_valid(battle_view):
+		return
+	if not started:
+		return
+	if event is InputEventKey and event.pressed:
+		if event.physical_keycode == KEY_ESCAPE:
+			if _placement_active():
+				_cancel_placement()
+			elif sidebar.visible:
+				_close_panel()
+			else:
+				_open_pause()
+		if event.physical_keycode == KEY_0:
+			_recenter()
+	if event is InputEventMouseButton:
+		if event.button_index == MOUSE_BUTTON_RIGHT:
+			dragging = event.pressed
+		if event.button_index == MOUSE_BUTTON_MIDDLE:
+			panning = event.pressed
+		if event.pressed and event.button_index in [MOUSE_BUTTON_WHEEL_UP, MOUSE_BUTTON_WHEEL_DOWN]:
+			zoom = clampf(zoom * (0.9 if event.button_index == MOUSE_BUTTON_WHEEL_UP else 1.1), 12, 55)
+			_camera_update()
+		if event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+			left_pressed = true
+			left_dragged = false
+			press_point = event.position
+			last_pointer = event.position
+			if _placement_active():
+				_map_click(event.position)
+	if event is InputEventMouseMotion:
+		_drag_map(event.position)
+		if dragging:
+			yaw -= event.relative.x * 0.007
+			tilt = clampf(tilt + event.relative.y * 0.004, 0.3, 1.25)
+			_camera_update()
+		if panning:
+			target += Vector3(-event.relative.x, 0, -event.relative.y) * 0.025
+			_camera_update()
+	if event is InputEventPanGesture:
+		target += Vector3(event.delta.x, 0, event.delta.y) * 0.03
+		_camera_update()
+	if event is InputEventMagnifyGesture:
+		zoom = clampf(zoom / event.factor, 12, 55)
+		_camera_update()
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		focused = false
+		touches.clear()
+		left_pressed = false
+		left_dragged = false
+		pinch_active = false
+		pinch_dist = 0.0
+		pinch_has_mid = false
+		if started and not no_save and not save_blocked:
+			sim.save_game(save_path)
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		focused = true
+	elif what == NOTIFICATION_WM_CLOSE_REQUEST:
+		if started and not no_save and not save_blocked:
+			sim.save_game(save_path)
+		get_tree().quit()
+
+
+func _capture() -> void:
+	if DisplayServer.get_name() == "headless" or not capture_path.is_absolute_path():
+		get_tree().quit(1)
+		return
+	await get_tree().create_timer(2.5 if capture_catalog else 1.4).timeout
+	await RenderingServer.frame_post_draw
+	var result: Error = get_viewport().get_texture().get_image().save_png(capture_path)
+	print("GAME_CAPTURE ", result)
+	get_tree().quit(0 if result == OK else 1)
+
+
+func _showcase() -> void:
+	# Explicit capture-only QA fixture; never run for a player's saved village.
+	if capture_path.is_empty(): return
+	sim.resources["stone"] = 160
+	sim.living.discoveries.assign(["stoneworking", "road_masonry"])
+	for x in range(3, 14):
+		sim.living.cells["%d,11" % x] = {"wear": 1.0, "last": sim.elapsed, "stone": x >= 8}
+	sim.living.revision += 1
+	sim.living.navigation_revision += 1
+	sim.buildings.append(sim._new_building("stone_quarry", 14, 10, false))
+	sim.buildings.append(sim._new_building("gate", 5, 11, false))
+	sim.buildings.append(sim._new_building("wall", 5, 12, false))
+	sim.buildings.append(sim._new_building("cottage", 14, 6, true))
+	sim.revision += 1
+	_rebuild_buildings()
+	_update_roads()
+	sim.notice = "QA preview / accelerated roads and research / player save untouched."
