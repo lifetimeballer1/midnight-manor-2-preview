@@ -18,6 +18,16 @@ extends SceneTree
 ## (Act II 71s, Act III 417s, ORIG 69s vs OPT 76s wall — neutral early,
 ## sim tick dominates). Full new-data run uses --seconds=14400.
 ##
+## Observed 2026-12-08 (optimized probe, current 46-quest data):
+## - Act II 71s, III 417s, IV 1304s, V 1586s, VI 2329s, VII 3809s,
+##   VIII 3809s, IX 4377s, X 5968s; QUESTS_DONE=46/46, no UNMET lines.
+## - ELAPSED prints the full 14400s budget because act caps at 10 and the
+##   Chronicle flips to endless instead of advancing past it.
+## - End state: all 7 regions secured, ~110 parcels claimed, POP 104,
+##   BUILDINGS 117. The bot never develops an outpost (no develop_region
+##   calls in policy), so develop/supply/threat-choice coverage remains
+##   fixture-suites + human pillar test only.
+##
 ## Observed (2026-12-07, Godot 4.7.2 headless, seeded):
 ## - Act II at 69s, Act III at 401s, Act IV at 1330s, Act V at 1669s,
 ##   Act VI at 1708s, Act VII at 3075s, Act VIII at 3075s, Act IX at 3630s,

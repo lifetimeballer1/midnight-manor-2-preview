@@ -48,14 +48,13 @@ _Last checkpoint: 2026-12-08 (current game imported; forward brainstorm)._
 - Story 3 (frontier visibility) implemented: `supply_readout()` single
   source for payout + UI; effective yield/supply/paved shown in frontier
   details and Manor view. `test_supply_lines` PASS 21 checks.
-- Campaign probe: pre-Story-1 run reached Act IX at t=3630s (exact
-  deterministic match with 2026-12-07 header) and was then **stopped
-  deliberately** before Act X to free CPU — recorded as incomplete, not
-  a pass. Probe policy optimized with per-pass snapshot counts;
-  equivalence vs original verified identical at 900s on current data
-  (wall 76s vs 69s — neutral early). **v2 full run launched in
-  background** (`--seconds=14400`, current 46-quest data, log
-  `mm2-campaign-probe-v2.log`); do not duplicate.
+- Campaign probe v2 COMPLETE (2026-12-08): optimized probe, current
+  46-quest data — **46/46 quests**, Act X opened t=5968s, no UNMET,
+  all 7 regions secured, ~110 claims, POP 104. (Pre-Story-1 run reached
+  Act IX t=3630s exact-match, then stopped deliberately — incomplete.)
+  Equivalence of the snapshot optimization verified identical at 900s.
+  Bot never develops outposts: develop/supply/threat-choice still need
+  the human pillar run. ELAPSED=14400 is the endless-mode cap artifact.
 - Story 1 (opening scaffold) implemented: 2 new Act I missions + reorder
   in `data/quests.json` (46 total); chronicle/village fixtures updated.
   Full re-run after Stories 1+2: **28/28 suites PASS** (~1,400 checks).
