@@ -70,7 +70,9 @@ is the pinned reference; consult it before version-qualified API claims.
 
 ## ADR-0004 — Carve persistence and presentation seams from the god scripts (planned)
 
-- **Status**: Proposed — the actual Phase 2 work, still gated.
+- **Status**: **Accepted 2026-12-09** (user authorized Phase 2 with the
+  pillar test deferred). Implemented behavior-preservingly the same day;
+  ADR-0005 remains Proposed.
 - **Decision**: extract, in order and without gameplay change:
   1. `SaveState` boundary: export/migrate/validate/restore from `village_sim.gd`
      into a separate script; keep `village-v1.json` path and v1→v5 rules.
@@ -106,6 +108,28 @@ is the pinned reference; consult it before version-qualified API claims.
 - ADR-0004 depends on ADR-0002 (save boundary first) and ADR-0001 (territory
   authority stays untouched).
 - ADR-0005 is independent but should precede editor-assisted refactors.
+
+## Implementation record (2026-12-09)
+
+Extracted and delegated:
+- `scripts/game/frontier_economy.gd` — supply state/readout, outpost trickle
+  and threat growth; `village_sim.gd` delegates (`_paved_roads`,
+  `supply_state`, `supply_readout`, `_outpost_tick`, `_threat_tick`).
+- `scripts/game/save_state.gd` — v1→v5 migration branches and file I/O
+  (backup rotation, corrupt-primary fallback, refuse-to-overwrite);
+  `village_sim.gd` delegates (`_migrate`, `_migrate_v4`, `save_game`,
+  `load_game`). Validation and field restore remain in `village_sim.gd`,
+  where they are coupled to sim fields — a deliberate smaller seam.
+- `scripts/game/village_hud.gd` — read-only view models for the subsistence
+  forecast and supply text; `village_game.gd` delegates via `hud_model`
+  (the existing `hud` Label name was preserved).
+
+Verification: **28/28 suites PASS** (same check counts as pre-seam);
+campaign probe signature unchanged at 900s (Act II 71s, Act III 417s,
+24/46 quests); Web release export produced a 25.6 MB `.pck` with the
+single-threaded preset. During implementation one parse error from a
+name collision (`hud` Label vs view model) was caught by `test_combat_vfx`
+and fixed before the full run — recorded, not hidden.
 
 ## Gate reminder
 

@@ -1,6 +1,7 @@
 extends Node3D
 
 const Sim = preload("res://scripts/game/village_sim.gd")
+const VillageHud = preload("res://scripts/game/village_hud.gd")
 const UI = preload("res://scripts/game/village_ui.gd")
 const Details = preload("res://scripts/game/village_details.gd")
 const ManorScore = preload("res://scripts/game/manor_music.gd")
@@ -38,6 +39,7 @@ const ENEMY_MODELS := {"raider": "warrior", "scout": "ranger", "archer": "archer
 const RESOURCE_GLYPHS: Dictionary = {"wood": "W", "food": "F", "gold": "G", "lumber": "L", "stone": "S"}
 
 var sim = Sim.new()
+var hud_model = VillageHud.new()
 var camera := Camera3D.new()
 var environment := Environment.new()
 var sun := DirectionalLight3D.new()
@@ -2441,13 +2443,9 @@ func _refresh_frontier_map() -> void:
 		frontier_develop.hide()
 		frontier_name.text = "The Manor"
 		frontier_details.text = "%d claimed tiles / original 20 x 16 heartland.\nNearby expansion and physical outposts come in later phases." % sim.territories.buildable_tile_count()
-		var supply_lines: Array[String] = []
-		for region_id: String in sim.territories.regions:
-			if sim.territories.region_state(region_id) == "developed":
-				var readout: Dictionary = sim.supply_readout(region_id)
-				supply_lines.append("%s %s ×%.1f" % [str(sim.territories.region_data(region_id).get("name", region_id)), str(readout["state"]), float(readout["multiplier"])])
-		if not supply_lines.is_empty():
-			frontier_details.text += "\nOutposts: " + " · ".join(supply_lines) + "."
+		var supply_note: String = hud_model.manor_supply_text(sim)
+		if not supply_note.is_empty():
+			frontier_details.text += "\n" + supply_note
 		return
 	var state: String = sim.territories.region_state(frontier_selected)
 	var data: Dictionary = sim.territories.region_data(frontier_selected)
@@ -2455,13 +2453,8 @@ func _refresh_frontier_map() -> void:
 	frontier_details.text = "Scout to reveal its biome, faction and resource potential." if state == "unseen" else "%s / %s\nFaction: %s\nPotential: %s\n%s" % [str(data["biome"]).capitalize(), state.capitalize(), str(data["faction"]).capitalize(), str(data["benefit"]), "Manor-held / patrols available" if state in ["secured", "developed"] else "Hostile presence / not yet Manor-held"]
 	if state == "developed":
 		var readout: Dictionary = sim.supply_readout(frontier_selected)
-		var produce := PackedStringArray()
-		for resource: String in readout["yield_per_minute"]:
-			var amount: float = float(readout["yield_per_minute"][resource])
-			var amount_text: String = str(int(amount)) if amount == floorf(amount) else str(snappedf(amount, 0.1))
-			produce.append("+%s %s/60s" % [amount_text, str(resource).capitalize()])
-		frontier_details.text += "\nOutpost: %s (×%.1f supply)." % [" + ".join(produce) if not produce.is_empty() else "held", float(readout["multiplier"])]
-		frontier_details.text += "\nSupply: %s · %d paved roads." % [str(readout["state"]), int(readout["paved_roads"])]
+		frontier_details.text += "\nOutpost: %s (×%.1f supply)." % [hud_model.outpost_text(readout), float(readout["multiplier"])]
+		frontier_details.text += "\n" + hud_model.supply_text(readout)
 	if state in ["scouted", "contested", "secured", "developed"]:
 		frontier_details.text += "\nThreat: %d / patrols clear it." % int(sim.threat.get(frontier_selected, 0.0))
 	if sim.frontier.active.get("region", "") == frontier_selected: frontier_details.text += "\nAn expedition is active here."
@@ -2653,13 +2646,9 @@ func _toggle_doctrine(id: String) -> void:
 
 
 # Categorised build cards, each showing the real exported model as a cached thumbnail.
-## One-line subsistence forecast shared by the People and Build panels, so
-## hiring and building decisions read the same numbers. Derived from
-## sim.needs.forecast() at render time; never persisted.
+## Phase 2 seam: formatting lives in VillageHud, the sim stays authoritative.
 func _forecast_text() -> String:
-	var forecast: Dictionary = sim.needs.forecast(sim)
-	var meal_seconds: int = int(forecast["meal_in_seconds"])
-	return "Next meal -%d Food in %d:%02d · %d free beds · %d unstaffed" % [int(forecast["next_meal_food"]), meal_seconds / 60, meal_seconds % 60, int(forecast["free_beds"]), sim.unstaffed_workplaces()]
+	return hud_model.forecast_text(sim)
 
 
 func _build_catalog() -> void:

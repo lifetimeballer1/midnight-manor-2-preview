@@ -134,6 +134,13 @@ unmodified-resources playthrough. Then seam hardening, then RC
 certification. Fallback if the pillar test fails: Direction A (RC at
 current frontier depth).
 
+**User decision 2026-12-09:** proceed to **Phase 2 seam hardening now**,
+with the human pillar test explicitly deferred (user reported a visual
+check of the live build only). Accepted risk: Phase 2 is behavior-preserving
+and guarded by the 28-suite baseline, but the play-feel gate remains OPEN
+and must be recorded separately before RC certification. New systems and
+new persisted save fields are still forbidden.
+
 Still unconfirmed: `/start` settings (`project.stage`, `modes.rigor`,
 `project.goal`) — proposed: stage Production, rigor full (sim + economy +
 many systems), goal unconfirmed. Nothing was written to `project.yaml`

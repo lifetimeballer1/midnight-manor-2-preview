@@ -9,6 +9,8 @@ const Needs = preload("res://scripts/game/village_needs.gd")
 const Frontier = preload("res://scripts/game/frontier_combat.gd")
 const HomeRaid = preload("res://scripts/game/home_raid.gd")
 const Exploration = preload("res://scripts/game/exploration.gd")
+const FrontierEconomy = preload("res://scripts/game/frontier_economy.gd")
+const SaveState = preload("res://scripts/game/save_state.gd")
 var exploration = Exploration.new()
 var living = Living.new()
 var needs = Needs.new()
@@ -16,6 +18,8 @@ var frontier = Frontier.new()
 var home_raid = HomeRaid.new()
 var chronicle = Chronicle.new()
 var territories = chronicle.territories
+var frontier_economy = FrontierEconomy.new()
+var save_state = SaveState.new()
 var navigation_revision: int = 0
 var territory_revision: int = 0
 const ROLES: Array[String] = ["builder", "warrior", "archer", "farmer", "lumberjack", "miner", "fisherman", "shepherd"]
@@ -75,6 +79,8 @@ const GUARD_POSTS: Array[String] = ["watchfire", "bastion", "gate", "tower", "ar
 
 
 func _init() -> void:
+	frontier_economy.setup(self)
+	save_state.setup(self)
 	building_specs = _json("buildings")
 	troop_specs = _json("troops")
 	world_specs = _json("world")
@@ -823,79 +829,27 @@ func develop_region(region: String) -> bool:
 	return true
 
 
-# Supply lines connect developed outposts to the Manor through the road
-# network: CONNECTED with researched masonry and 5+ paved roads, STRAINED
-# below that, CUT OFF during alarms. Yield multiplier 1.0 / 0.5 / 0.0.
+# Phase 2 seam (ADR-0004): the sim keeps all state; FrontierEconomy owns
+# the supply/outpost/threat logic. These delegates preserve the public API
+# used by tests, UI and campaign probe.
 func _paved_roads() -> int:
-	var paved: int = 0
-	for cell: Dictionary in living.cells.values():
-		if cell.get("stone", false):
-			paved += 1
-	return paved
+	return frontier_economy.paved_roads()
 
 
 func supply_state(region: String) -> String:
-	if territories.region_state(region) != "developed":
-		return "CUT OFF"
-	if raid_active or raid_warning:
-		return "CUT OFF"
-	if "road_masonry" not in living.discoveries or _paved_roads() < 5:
-		return "STRAINED"
-	return "CONNECTED"
+	return frontier_economy.supply_state(region)
 
 
-## Derived manor-facing supply summary for one region: the same state,
-## threat and multiplier the payout tick applies, plus the effective
-## per-minute yield after both. Read-only; never persisted separately.
 func supply_readout(region: String) -> Dictionary:
-	var state: String = supply_state(region)
-	var factor: float = {"CONNECTED": 1.0, "STRAINED": 0.5, "CUT OFF": 0.0}.get(state, 0.0)
-	var threat_value: float = float(threat.get(region, 0.0))
-	var multiplier: float = factor * (0.5 if threat_value >= 70.0 else 1.0)
-	var effective_yield: Dictionary = {}
-	if territories.region_state(region) == "developed":
-		for resource: String in territories.definitions.get("outpost_yield", {}).get(region, {}):
-			effective_yield[resource] = float(territories.definitions["outpost_yield"][region][resource]) * multiplier
-	return {
-		"region": region,
-		"state": state,
-		"multiplier": multiplier,
-		"threat": threat_value,
-		"paved_roads": _paved_roads(),
-		"developed": territories.region_state(region) == "developed",
-		"yield_per_minute": effective_yield,
-	}
+	return frontier_economy.supply_readout(region)
 
 
-# Developed regions pay a bounded trickle per active game minute through the
-# normal reward queue (storage caps apply). Paid cycles persist, so reloads
-# never replay them and paused/expedition time earns nothing.
 func _outpost_tick() -> void:
-	var cycle: int = int(elapsed / 60.0)
-	var yields: Dictionary = territories.definitions.get("outpost_yield", {})
-	for region: String in territories.regions:
-		if territories.region_state(region) != "developed":
-			continue
-		var due: int = cycle - int(outpost_paid.get(region, cycle))
-		if due <= 0:
-			continue
-		var factor: float = float(supply_readout(region)["multiplier"])
-		var pay: Dictionary = {}
-		for resource: String in yields.get(region, {}):
-			pay[resource] = float(yields[region][resource]) * due * factor
-		if not pay.is_empty():
-			_reward(pay)
-		outpost_paid[region] = cycle
+	frontier_economy.outpost_tick()
 
 
-# Frontier pressure grows on held land over active game time. Patrol victories
-# (and new conquests) clear it; at 70+ it harasses supply lines and halves
-# outpost yield until cleared. Data-only: no actors, no per-frame cost.
 func _threat_tick(dt: float) -> void:
-	for region: String in territories.regions:
-		if territories.region_state(region) not in ["secured", "developed"]:
-			continue
-		threat[region] = minf(100.0, float(threat.get(region, 0.0)) + dt * 2.0 / 60.0)
+	frontier_economy.threat_tick(dt)
 
 
 func claim_reason(id: String) -> String:
@@ -2162,86 +2116,14 @@ func export_state() -> Dictionary:
 		"raid_active": raid_active, "raid_warning": raid_warning, "next_id": next_id, "birth_timer": birth_timer}
 
 
+# Phase 2 seam (ADR-0004): migration and file I/O live in SaveState.
+# Validation and restore stay here while they are coupled to sim fields.
 func _migrate(state: Dictionary) -> Dictionary:
-	var migrated: Dictionary = _migrate_v4(state)
-	if int(migrated["version"]) >= 5:
-		if migrated.has("exploration") and migrated.has("outpost_paid") and migrated.has("threat"): return migrated
-		migrated = migrated.duplicate(true)
-		if not migrated.has("exploration"): migrated["exploration"] = Exploration.new().state()
-		if not migrated.has("outpost_paid"): migrated["outpost_paid"] = {}
-		if not migrated.has("threat"): migrated["threat"] = {}
-		return migrated
-	migrated = migrated.duplicate(true)
-	var world = Chronicle.Territory.new()
-	for id: String in world.regions:
-		world.regions[id] = migrated["chronicle"]["regions"].get(id, "unseen")
-	migrated["version"] = 5
-	migrated["territories"] = world.state()
-	migrated["chronicle"]["regions"] = world.regions.duplicate()
-	migrated["exploration"] = Exploration.new().state()
-	migrated["outpost_paid"] = {}
-	migrated["threat"] = {}
-	return migrated
+	return save_state.migrate(state)
 
 
 func _migrate_v4(state: Dictionary) -> Dictionary:
-	# v1 and v2 saves stay valid. New progression sections get safe defaults and
-	# the act is derived from the quests the player already finished.
-	var version: int = int(state.get("version", 1))
-	if version >= 4:
-		return state
-	var migrated: Dictionary = state.duplicate(true)
-	migrated["version"] = 4
-	migrated["needs"] = Needs.new().state()
-	migrated["frontier"] = Frontier.new().state()
-	if version == 3:
-		return migrated
-	# v1 predates Living Village and v2 predates the Chronicle: give the new
-	# sections their real defaults instead of rejecting the save.
-	if not migrated.get("living") is Dictionary:
-		migrated["living"] = Living.new().state()
-	migrated["quest_progress"] = state.get("quest_progress", {})
-	migrated["optional_won"] = state.get("optional_won", {})
-	migrated["raid_stats"] = {"defended": 0, "kills": 0, "kills_by": {}, "built_lost": 0,
-		"defenders_lost": 0, "gates_lost": 0, "seconds_held": 0.0, "prestige": 0,
-		"expeditions": 0, "delivered": {}}
-	migrated["home_raid"] = {"active": {}, "last": {}}
-	migrated["raid_active"] = false
-	migrated["raid_warning"] = false
-	migrated["enemies"] = []
-	var migrated_chronicle = Chronicle.new()
-	if migrated_chronicle.valid(state.get("chronicle")):
-		migrated_chronicle.restore(state["chronicle"])
-	# A returning player is as far along as their quest record proves.
-	var reached: int = 1
-	var done: Dictionary = {}
-	for quest_id: Variant in state.get("completed_quests", []):
-		done[str(quest_id)] = true
-	for quest: Dictionary in quests:
-		if str(quest["id"]) in done:
-			reached = maxi(reached, int(quest["act"]) + 1)
-	for quest: Dictionary in quests:
-		if str(quest["id"]) in done:
-			continue
-		reached = mini(reached, int(quest["act"]))
-		break
-	migrated_chronicle.act = clampi(reached, 1, chronicle.act_count())
-	# Re-derive what the player's finished missions already introduced, so an old
-	# save never loses content it had earned. Missions complete independently,
-	# so membership is checked per mission rather than by list position.
-	for quest: Dictionary in quests:
-		if str(quest["id"]) not in done:
-			continue
-		migrated_chronicle.grant_many(quest.get("introduces", []), "story:" + str(quest["id"]) + "/introduces")
-		migrated_chronicle.grant_many(quest.get("unlocks", []), "story:" + str(quest["id"]))
-	for technology: String in migrated["living"]["discoveries"]:
-		migrated_chronicle.grant_many(migrated_chronicle.node(technology).get("unlocks", []), "research:" + technology)
-	migrated["chronicle"] = migrated_chronicle.state()
-	# Stone is a v3 resource; old saves simply start at zero.
-	var clean: Dictionary = migrated["resources"]
-	if not clean.has("stone"):
-		clean["stone"] = 0.0
-	return migrated
+	return save_state.migrate_v4(state)
 
 
 func _number(value: Variant) -> bool:
@@ -2480,43 +2362,8 @@ func unit_reserved(id: int) -> bool:
 
 
 func save_game(path: String = "user://village-v1.json") -> bool:
-	if FileAccess.file_exists(path):
-		var existing: Variant = JSON.parse_string(FileAccess.get_file_as_string(path))
-		if not existing is Dictionary or not _validate_state(existing):
-			notice = "Save failed / existing save unreadable; original and backup retained."
-			return false
-	var file := FileAccess.open(path + ".tmp", FileAccess.WRITE)
-	if file == null:
-		notice = "Save failed / could not open storage."
-		return false
-	file.store_string(JSON.stringify(export_state()))
-	file.flush()
-	var write_error: Error = file.get_error()
-	file.close()
-	if write_error != OK:
-		notice = "Save failed / could not write storage."
-		return false
-	if FileAccess.file_exists(path):
-		if FileAccess.file_exists(path + ".bak"):
-			DirAccess.remove_absolute(path + ".bak")
-		if DirAccess.rename_absolute(path, path + ".bak") != OK:
-			notice = "Save failed / previous save retained."
-			return false
-	if DirAccess.rename_absolute(path + ".tmp", path) != OK:
-		if FileAccess.file_exists(path + ".bak"):
-			DirAccess.rename_absolute(path + ".bak", path)
-		notice = "Save failed / previous save retained."
-		return false
-	return true
+	return save_state.save_game(path)
 
 
 func load_game(path: String = "user://village-v1.json") -> bool:
-	for candidate in [path, path + ".bak"]:
-		if not FileAccess.file_exists(candidate):
-			continue
-		var value: Variant = JSON.parse_string(FileAccess.get_file_as_string(candidate))
-		if value is Dictionary and restore_state(value):
-			notice = "Village restored." if candidate == path else "Primary save unreadable / restored backup."
-			return true
-	notice = "Save unreadable / original files retained."
-	return false
+	return save_state.load_game(path)

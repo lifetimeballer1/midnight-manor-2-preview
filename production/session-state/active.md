@@ -67,8 +67,16 @@ _Last checkpoint: 2026-12-08 (current game imported; forward brainstorm)._
   Bot never develops outposts: develop/supply/threat-choice still need
   the human pillar run. ELAPSED=14400 is the endless-mode cap artifact.
 - **User visual check (2026-12-09): preview Pages build "looks good"**
-  after merge to main. This is a visual/acceptance note, NOT the pillar
-  test pass — the unaided scout→claim→supply→patrol run is still pending.
+  after merge to main. Visual only, NOT the pillar test pass.
+- **User decision (2026-12-09): move to Phase 2 now** with the pillar test
+  deferred. Pillar gate stays OPEN; no new systems or persisted save fields.
+  Phase 2 is behavior-preserving seam work guarded by all 28 suites.
+- **Phase 2 seam extraction DONE (2026-12-09):** new collaborators
+  `frontier_economy.gd`, `save_state.gd`, `village_hud.gd`; sim/game scripts
+  delegate. Full gate re-run: 28/28 suites PASS, probe signature unchanged
+  (900s: 71s/417s/24-of-46), Web release export produced 25.6 MB pck.
+  ADR-0004 Accepted; ADR-0005 (tooling consolidation) still Proposed.
+  One transient parse error (hud name collision) was caught and fixed.
 - Phase 2 planning doc drafted (`docs/architecture/phase2-seam-plan.md`):
   ADR-0001..3 as retrospective records (territory authority, payload v5,
   single-threaded web) and ADR-0004..5 as Proposed plans (god-script
