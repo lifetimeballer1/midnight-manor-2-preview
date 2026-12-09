@@ -99,6 +99,13 @@ _Last checkpoint: 2026-12-08 (current game imported; forward brainstorm)._
   with Go/No-Go **NOT READY** (honest blockers: G3/G5/G6/G8, version
   number still 1.0.0, no soak, no QA sign-off). Tag `v1.0.0-rc1` marks the
   candidate, not a release. Next real step is the user's pillar run.
+- **Visual update requested by user (2026-12-09):** "look better /
+  publishable, keep the aesthetic, improve movement of players and
+  buildings, everything smooth." Art-director + performance-analyst
+  assessments done; plan written at `production/visual-update-plan.md`
+  (Workstreams 0 measure → 1 smoothness → 2 motion → 3 visual depth, each
+  gated by phone-profile budgets; no shader pack, purpose-built shaders
+  only). Awaiting user scope lock before implementation.
   In-editor debug/MCP tooling is off until explicitly re-enabled.
 - **Phase 2 seam extraction DONE (2026-12-09):** new collaborators
   `frontier_economy.gd`, `save_state.gd`, `village_hud.gd`; sim/game scripts
