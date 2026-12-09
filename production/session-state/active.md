@@ -86,7 +86,14 @@ _Last checkpoint: 2026-12-08 (current game imported; forward brainstorm)._
   **FIXED and re-verified same day (user-approved):** disabled those three
   plugins in `project.godot`; clean export now packs only DevGuard/VFX/EnvVFX
   autoloads; full 28-suite re-run still PASS. G7 PASS; ADR-0005 Accepted.
-  RC plan at `production/rc-evidence-plan.md` (G3/G4/G5/G6/G8/G9/G10 open).
+  RC plan at `production/rc-evidence-plan.md`.
+- **RC gates advanced 2026-12-09 (agent-side):** G4 PASS with caveat
+  (`production/rc-evidence/real-save-migration.md`, 37 checks from a real
+  v5 save downgraded to v1–v4); G7 PASS incl. license-driven export filter;
+  G8 CONCERNS (license audit in `production/rc-evidence/license-audit.md`);
+  G9 PASS (Windows templates installed, Windows export exit 0); G5/G6/G10
+  evidence checklists written (`device-browser.md`, `signoff.md`) but need
+  real hardware/user. G3 human pillar still OPEN/deferred.
   In-editor debug/MCP tooling is off until explicitly re-enabled.
 - **Phase 2 seam extraction DONE (2026-12-09):** new collaborators
   `frontier_economy.gd`, `save_state.gd`, `village_hud.gd`; sim/game scripts

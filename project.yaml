@@ -41,9 +41,9 @@ naming:
 # Godot is not on PATH here, so every command leads with the probed editor's
 # full path (double quotes inside single-quoted YAML scalars — see the
 # quoting rule in .opencode/skills/setup-engine/references/5.5-project-yaml.md).
-# NOTE: Windows export templates are not installed on this machine (only the
-# Web 4.7.2 templates are), so commands.build fails until templates are
-# installed from the editor. The Web preset export was verified working.
+# 2026-12-09: Windows 4.7.2 templates installed under
+# %APPDATA%/Godot/export_templates/4.7.2.stable; commands.build verified
+# (Windows Desktop export exit 0). Web preset export also verified.
 # test: this project runs headless SceneTree suites under tests/ (the pattern
 # the existing Midnight Manor game uses). gdUnit4 is NOT installed; if it is
 # added later via /test-setup, update this command and the Testing section

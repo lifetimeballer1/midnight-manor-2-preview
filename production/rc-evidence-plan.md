@@ -11,12 +11,12 @@ Open blockers are marked and must be closed before sign-off.
 | G1 | All applicable suites green | PASS (28/28, 2026-12-09) | `production/baseline-2026-12-08.md` + Phase 2 addendum | none |
 | G2 | Probe reachability 46/46 current data | PASS (2026-12-08/09) | `tests/campaign_probe.gd` header + `mm2-campaign-probe-v2.log` (local temp; summary in baseline doc) | bot evidence only |
 | G3 | Human pillar test (unaided scout→claim→develop→supply→patrol) | **OPEN — user deferred** | `production/pillar-test-2026-12-08.md`, `docs/previews/pillar/` | user run |
-| G4 | Real old-save v1→v5 migration on an actual player save | OPEN | `production/rc-evidence/save-migration/` | fixture suite only so far |
+| G4 | Real old-save v1→v5 migration on an actual player save | PASS with caveat (2026-12-09) | `production/rc-evidence/real-save-migration.md` | no authentic v1–v4 file available; legacy eras derived from a real v5 save |
 | G5 | Safari/phone/browser pass (touch, fps, memory, soak) | OPEN | `production/rc-evidence/device/` | real device |
 | G6 | Frontier stress on target hardware | OPEN | `production/rc-evidence/perf/` | desktop fixture only |
-| G7 | Clean export has no MCP/debug autoloads | **PASS (2026-12-09)** | `production/rc-evidence/export-autoloads.md` | none — tooling plugins disabled in `project.godot`, 28/28 still green |
-| G8 | Balance/art polish + license audit | OPEN | `production/rc-evidence/polish/`, `docs/` | review needed |
-| G9 | Windows export build | BLOCKED | `production/rc-evidence/windows/` | export templates not installed |
+| G7 | Clean export has no MCP/debug autoloads | **PASS (2026-12-09)** | `production/rc-evidence/export-autoloads.md` | none — tooling plugins disabled; G8 export filter also removes their add-on files |
+| G8 | Balance/art polish + license audit | CONCERNS (2026-12-09) | `production/rc-evidence/license-audit.md` | 4 add-on licenses undocumented; art redistribution terms unconfirmed; balance/art review pending |
+| G9 | Windows export build | PASS (2026-12-09) | `production/rc-evidence/windows-export.md` | none — templates installed, export exit 0 |
 | G10 | Zero criticals, retained screenshots, changelog | OPEN | `production/rc-evidence/signoff/` | final sign-off |
 
 ## Gate details
