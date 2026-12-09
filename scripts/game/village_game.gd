@@ -1204,9 +1204,12 @@ func _rebuild_buildings() -> void:
 			if view.has("smoke"):
 				details.smoke_count += 1
 			continue
+		var upgraded: bool = not view.is_empty() and str(view.get("key", "")) != key
 		if not view.is_empty():
 			_drop_building_view(id)
 		_create_building_view(b, key, alive, neighbours)
+		if upgraded and alive:
+			_settle_bounce(id)
 	for id: int in building_views.keys().duplicate():
 		if not live.has(id):
 			_drop_building_view(id)
@@ -1228,6 +1231,19 @@ func _wall_neighbour_key(b: Dictionary, wall_tiles: Dictionary) -> String:
 			parts.append("%d,%d" % [direction.x, direction.y])
 	parts.sort()
 	return ";".join(parts)
+
+
+## Presentation-only settle bounce after a tier change: the rebuilt model
+## overshoots slightly and eases back. Never touches simulation state.
+func _settle_bounce(id: int) -> void:
+	var view: Dictionary = building_views.get(id, {})
+	if view.is_empty():
+		return
+	var model: Node3D = view["model"]
+	var final_scale: Vector3 = model.scale
+	model.scale = final_scale * 1.12
+	var tween := model.create_tween()
+	tween.tween_property(model, "scale", final_scale, 0.28).set_trans(Tween.TRANS_BACK).set_ease(Tween.EASE_OUT)
 
 
 func _drop_building_view(id: int) -> void:
