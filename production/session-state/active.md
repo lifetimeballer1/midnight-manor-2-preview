@@ -94,6 +94,11 @@ _Last checkpoint: 2026-12-08 (current game imported; forward brainstorm)._
   G9 PASS (Windows templates installed, Windows export exit 0); G5/G6/G10
   evidence checklists written (`device-browser.md`, `signoff.md`) but need
   real hardware/user. G3 human pillar still OPEN/deferred.
+- **RC release package written (2026-12-09):** `docs/CHANGELOG.md`,
+  `docs/patch-notes/1.0.0-rc1.md` (+ archive), `production/releases/release-checklist-1.0.0-rc1.md`
+  with Go/No-Go **NOT READY** (honest blockers: G3/G5/G6/G8, version
+  number still 1.0.0, no soak, no QA sign-off). Tag `v1.0.0-rc1` marks the
+  candidate, not a release. Next real step is the user's pillar run.
   In-editor debug/MCP tooling is off until explicitly re-enabled.
 - **Phase 2 seam extraction DONE (2026-12-09):** new collaborators
   `frontier_economy.gd`, `save_state.gd`, `village_hud.gd`; sim/game scripts

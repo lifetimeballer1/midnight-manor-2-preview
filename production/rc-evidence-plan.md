@@ -62,6 +62,15 @@ Install Godot 4.7.2 Windows export templates from the editor, then run
 `commands.build` from `project.yaml`. Do not promise a Windows build before
 templates exist.
 
+## RC release package (2026-12-09)
+- Internal changelog: `docs/CHANGELOG.md` (18 commits since the studio
+  checkpoint, categorized).
+- Player-facing patch notes: `docs/patch-notes/1.0.0-rc1.md` (archived to
+  `production/releases/1.0.0-rc1/patch-notes.md`).
+- Release checklist with Go/No-Go: `production/releases/release-checklist-1.0.0-rc1.md`
+  → verdict **NOT READY** (G3, G5, G6, G8, version number, soak, QA sign-off).
+- Tag `v1.0.0-rc1` marks this candidate build; it is not a declared release.
+
 ## Working rules
 - No new systems or persisted save fields until G3 is closed (Phase 2 was
   explicitly authorized early; play-feel gate is still open).
