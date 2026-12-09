@@ -4,14 +4,17 @@ _Last checkpoint: 2026-12-08 (current game imported; forward brainstorm)._
 
 ## Where we are
 
-- **GitHub (2026-12-08, user-approved):** pushed this repo's `main` to a new
-  branch `studio/phase1` on `lifetimeballer1/midnight-manor-2-preview`.
-  Preview repo `main` and its Pages deployment were NOT touched; they remain
-  the user's live browser-test build. PR link from the push:
-  https://github.com/lifetimeballer1/midnight-manor-2-preview/pull/new/studio/phase1
-  Push updated work here after each completed phase from now on. Never
-  force-push; new-history direct push to existing branches was rejected
-  because this repo was initialized fresh.
+- **GitHub (2026-12-08/09, user-approved):** work is on
+  `lifetimeballer1/midnight-manor-2-preview` in BOTH `studio/phase1` and
+  `main`. Direct PR was impossible (unrelated histories), so merged locally
+  with `--allow-unrelated-histories -s ours` (both parents preserved,
+  fast-forward push, no force-push), keeping preview's published root
+  artifacts + loading overlay + preview workflow. `preview.yml` was made
+  manual-only so its pinned-old-source deploy cannot race the new build.
+  Pages is configured as LEGACY branch deploy from `main` root, not Actions,
+  so a fresh single-threaded release export was committed over the root
+  `index.*` files (pck 31.8 MB -> 26.1 MB); that is what the browser serves.
+  Push updated work to both branches after each completed phase.
 - **Checkpoint commit (2026-12-08, user-approved):** studio framework +
   imported game + Phase 1 work committed as the repo's first commit;
   hash is in `git log` (this file's commit). Pillar run pending (user).
