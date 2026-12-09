@@ -120,6 +120,22 @@ with GL-Compatibility support, a phone profile, and a license check.
 **Gate per item:** phone profile within Workstream 0 budgets; screenshot
 before/after; identity checklist above unchanged.
 
+## Status (2026-12-09)
+
+- Workstream 0: harness done (`tests/benchmark_village.gd`); phone/web
+  measurement still OPEN (user tests on phone).
+- Workstream 1: DONE. Incremental building view (~110 ms at 46 buildings →
+  2.4–3.5 ms at 149), throttled supply cart, actor caching. 28/28 suites.
+- Workstream 2: DONE so far: tier-up settle bounce, ghost palette +
+  breathing, tap ripple, eased per-frame camera follow, idle spread +
+  walk gait bob. Remaining feel items (hover rim, eased placement snap)
+  wait for phone review.
+- Workstream 3: night lighting rebalance + restrained glow (mid mips,
+  battery-saver off) shipped. Glow cost on the phone must be A/B'd before
+  tuning further. Building silhouettes, material library, UI typography
+  and extra atmosphere are paused pending phone screenshots: they are
+  visual judgement calls, not verifiable headless.
+
 ## Sequencing
 
 `0 (measure)` → `1 (smoothness)` → `2 (motion) ` → `3 (visuals, one item at
