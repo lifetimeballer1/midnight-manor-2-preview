@@ -92,7 +92,9 @@ is the pinned reference; consult it before version-qualified API claims.
 
 ## ADR-0005 — Consolidate editor tooling (planned)
 
-- **Status**: Proposed.
+- **Status**: Proposed; full audit and draft in
+  `docs/architecture/adr-0005-tooling-consolidation.md`
+  (2026-12-09). No plugin/autoload mutation without user approval.
 - **Decision**: choose one MCP server for editor/runtime work. Two are
   installed (`godot_mcp` and `funplay_mcp`); `docs/GODOT_TOOLS.md` records one
   RPC returning `-32601` and unresolved leak reports. Audit which plugins and

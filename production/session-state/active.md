@@ -71,6 +71,12 @@ _Last checkpoint: 2026-12-08 (current game imported; forward brainstorm)._
 - **User decision (2026-12-09): move to Phase 2 now** with the pillar test
   deferred. Pillar gate stays OPEN; no new systems or persisted save fields.
   Phase 2 is behavior-preserving seam work guarded by all 28 suites.
+- **Phase 3 started (2026-12-09): ADR-0005 tooling audit.** Draft ADR at
+  `docs/architecture/adr-0005-tooling-consolidation.md`: keep `godot_mcp` as
+  primary MCP, `funplay_mcp` opt-in only, no game-script `Engine.time_scale`
+  writes, verify no MCP/debug autoloads in a clean export before RC. Audit is
+  read-only — no plugin/autoload changes without user approval. Technical
+  director + Godot specialist validation running in background.
 - **Phase 2 seam extraction DONE (2026-12-09):** new collaborators
   `frontier_economy.gd`, `save_state.gd`, `village_hud.gd`; sim/game scripts
   delegate. Full gate re-run: 28/28 suites PASS, probe signature unchanged
