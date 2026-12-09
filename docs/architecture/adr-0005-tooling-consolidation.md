@@ -107,12 +107,15 @@ None (tooling/infrastructure decision; no player-facing requirement).
    First read `godot_mcp/plugin.gd`'s `_inject_autoloads` / `_remove_autoloads`
    implementations and diff `project.godot` before and after an editor session:
    if the plugin saves ProjectSettings, injected entries can persist on disk.
-   The export-clean state is **expected, not yet established**.
+   **Established false on 2026-12-09**: `production/rc-evidence/export-autoloads.md`
+   shows a clean headless export packs `DebugMenu` and all three MCP autoloads.
+   Editor plugins inject them during export even though the on-disk
+   `project.godot` lists only DevGuard/VFX/EnvVFX. Resolve before RC.
 6. Never retry an unsupported MCP RPC without evidence the connection or
    plugin changed; check the connected editor's project path before mutating
    anything, as it may still target the official checkout.
 
-### Architecture Diagram (expected — UNVERIFIED until export inspection)
+### Architecture Diagram (RIGHT COLUMN DISPROVEN 2026-12-09 — see G7 evidence)
 ```
 Editor session                     Exported game (clean CI export)
   godot_mcp plugin ---------->        project.godot autoloads only:
@@ -121,8 +124,10 @@ Editor session                     Exported game (clean CI export)
   funplay_mcp (disabled by default)
   debug_menu / manor_studio / asset_placer / vfx_library
 ```
-Do not treat the right column as established fact: plugin-injected autoloads
-mutate live `ProjectSettings`, and an editor session could save them to disk.
+Actual export contains the four extra autoloads listed in
+`production/rc-evidence/export-autoloads.md`. The right column is the target
+state after disabling the three tooling plugins before export, not today's
+behavior.
 
 ### Key Interfaces
 - `project.godot [autoload]` and `[editor_plugins] enabled` are the authoritative

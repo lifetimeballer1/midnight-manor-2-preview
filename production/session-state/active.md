@@ -80,6 +80,13 @@ _Last checkpoint: 2026-12-08 (current game imported; forward brainstorm)._
   incorporated (unverified-export labeling, grep scope, time-scale
   qualification, both MCPs inject autoloads, non-1.0 baseline defect).
   ADR remains Proposed pending user approval and real export evidence.
+- **Phase 3 G7 export inspection FAILED (2026-12-09):** clean headless Web
+  export packs `DebugMenu` + all three MCP autoloads (evidence:
+  `production/rc-evidence/export-autoloads.md`). ADR diagram corrected.
+  Proposed fix: disable `debug_menu`, `funplay_mcp`, `godot_mcp` in
+  `project.godot` before final export — needs user approval (editor tooling
+  trade-off), or explicit waiver. RC plan written at
+  `production/rc-evidence-plan.md` (G3/G4/G5/G6/G8/G9/G10 still open).
 - **Phase 2 seam extraction DONE (2026-12-09):** new collaborators
   `frontier_economy.gd`, `save_state.gd`, `village_hud.gd`; sim/game scripts
   delegate. Full gate re-run: 28/28 suites PASS, probe signature unchanged
