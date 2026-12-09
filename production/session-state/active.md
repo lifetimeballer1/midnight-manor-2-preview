@@ -4,6 +4,14 @@ _Last checkpoint: 2026-12-08 (current game imported; forward brainstorm)._
 
 ## Where we are
 
+- **GitHub (2026-12-08, user-approved):** pushed this repo's `main` to a new
+  branch `studio/phase1` on `lifetimeballer1/midnight-manor-2-preview`.
+  Preview repo `main` and its Pages deployment were NOT touched; they remain
+  the user's live browser-test build. PR link from the push:
+  https://github.com/lifetimeballer1/midnight-manor-2-preview/pull/new/studio/phase1
+  Push updated work here after each completed phase from now on. Never
+  force-push; new-history direct push to existing branches was rejected
+  because this repo was initialized fresh.
 - **Checkpoint commit (2026-12-08, user-approved):** studio framework +
   imported game + Phase 1 work committed as the repo's first commit;
   hash is in `git log` (this file's commit). Pillar run pending (user).
