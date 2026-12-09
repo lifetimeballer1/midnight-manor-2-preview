@@ -1,0 +1,144 @@
+name: Midnight Manor II Preview
+
+# Manual-only since 2026-12-08: this workflow builds from a pinned old
+# source SHA and would race web.yml's deployment of the current studio
+# tree on every push to main. Run it by hand only when explicitly asked.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  GODOT_VERSION: 4.7.2
+  GODOT_STATUS: stable
+  SOURCE_SHA: a4691983b76eff3ad3f08ffe750abc2ce1af1f5f
+
+jobs:
+  verify-and-preview:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout preview staging files
+        uses: actions/checkout@v4
+        with:
+          path: staging
+
+      - name: Checkout audited Midnight Manor II source
+        run: |
+          git clone https://github.com/lifetimeballer1/midnight-manor-2.git source
+          cd source
+          git checkout "$SOURCE_SHA"
+          echo "Preview source: $(git rev-parse HEAD)"
+
+      - name: Apply preview overlay (now identical to main; kept for future preview-only files)
+        run: |
+          rsync -a staging/overlay/ source/
+
+      - name: Download Godot headless + export templates
+        run: |
+          set -eux
+          BASE="https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-${GODOT_STATUS}"
+          wget -q "${BASE}/Godot_v${GODOT_VERSION}-${GODOT_STATUS}_linux.x86_64.zip" -O godot.zip
+          unzip -q godot.zip
+          chmod +x "Godot_v${GODOT_VERSION}-${GODOT_STATUS}_linux.x86_64"
+          sudo mv "Godot_v${GODOT_VERSION}-${GODOT_STATUS}_linux.x86_64" /usr/local/bin/godot
+          wget -q "${BASE}/Godot_v${GODOT_VERSION}-${GODOT_STATUS}_export_templates.tpz" -O templates.tpz
+          mkdir -p ~/.local/share/godot/export_templates/${GODOT_VERSION}.${GODOT_STATUS}
+          unzip -q templates.tpz -d /tmp/godot_templates
+          cp -r /tmp/godot_templates/templates/* ~/.local/share/godot/export_templates/${GODOT_VERSION}.${GODOT_STATUS}/
+          godot --version
+
+      - name: Import project
+        working-directory: source
+        run: godot --headless --editor --import --path .
+
+      - name: Verify assets
+        working-directory: source
+        run: python3 scripts/verify_assets.py
+
+      - name: Run Python tests
+        working-directory: source
+        run: python3 -m unittest discover -s tests -p 'test_*.py' -q
+
+      - name: Run gameplay regression suites
+        working-directory: source
+        run: |
+          godot --headless --path . --script res://tests/test_village.gd -- --no-save
+          godot --headless --path . --script res://tests/test_game_scene.gd -- --no-save
+          godot --headless --path . --script res://tests/test_workers_defense.gd -- --no-save
+          godot --headless --path . --script res://tests/test_living_village.gd -- --no-save
+          godot --headless --path . --script res://tests/test_update2_scene.gd -- --no-save
+          godot --headless --path . --script res://tests/test_chronicle.gd -- --no-save
+          godot --headless --path . --script res://tests/test_command_control.gd -- --no-save
+          godot --headless --path . --script res://tests/test_overhaul_foundation.gd -- --no-save
+          godot --headless --path . --script res://tests/test_village_needs.gd -- --no-save
+          godot --headless --path . --script res://tests/test_frontier_battles.gd -- --no-save
+          godot --headless --path . --script res://tests/test_campaign_actions.gd -- --no-save
+          godot --headless --path . --script res://tests/test_combat_vfx.gd -- --no-save
+          godot --headless --path . --script res://tests/test_raid_navigation_cache.gd -- --no-save
+          godot --headless --path . --script res://tests/test_manor_studio.gd -- --no-save
+          godot --headless --path . --script res://tests/test_home_raid_scoring.gd -- --no-save
+          godot --headless --path . --script res://tests/test_wall_rows.gd -- --no-save
+          godot --headless --path . --script res://tests/test_realm.gd -- --no-save
+          godot --headless --path . --script res://tests/test_realm_life.gd -- --no-save
+          godot --headless --path . --script res://tests/test_realm_terrain.gd -- --no-save
+          godot --headless --path . --script res://tests/test_loading_screen.gd -- --no-save
+          godot --headless --path . --script res://tests/test_town_zoning.gd -- --no-save
+          godot --headless --path . --script res://tests/test_village_zoning.gd -- --no-save
+          godot --headless --path . --script res://tests/test_phone_menus.gd -- --no-save
+          godot --headless --path . --script res://tests/test_raid_engagement.gd -- --no-save
+          godot --headless --path . --script res://tests/test_workplace_perks.gd -- --no-save
+          godot --headless --path . --script res://tests/test_building_materials.gd -- --no-save
+          godot --headless --path . --script res://tests/test_food_chain.gd -- --no-save
+          godot --headless --path . --script res://tests/test_farm_estates.gd -- --no-save
+          godot --headless --path . --script res://tests/test_raid_aftermath.gd -- --no-save
+          godot --headless --path . --script res://tests/test_moon_harvest.gd -- --no-save
+          godot --headless --path . --script res://tests/test_gear_chain.gd -- --no-save
+          godot --headless --path . --script res://tests/test_autosave_scale.gd -- --no-save
+          godot --headless --path . --script res://tests/test_income_rate.gd -- --no-save
+          godot --headless --path . --script res://tests/test_zone_milestones.gd -- --no-save
+          godot --headless --path . --script res://tests/test_warfare.gd -- --no-save
+          godot --headless --path . --script res://tests/test_screen_and_quality.gd -- --no-save
+          godot --headless --path . --script res://tests/test_rise_again.gd -- --no-save
+          godot --headless --path . --script res://tests/test_threat_meter.gd -- --no-save
+          godot --headless --path . --script res://tests/test_stewards.gd -- --no-save
+          godot --headless --path . --script res://tests/test_soundscape.gd -- --no-save
+          godot --headless --path . --script res://tests/test_big_numbers.gd -- --no-save
+          godot --headless --path . --script res://tests/test_daily_return.gd -- --no-save
+          godot --headless --path . --script res://tests/test_weapon_drill.gd -- --no-save
+          godot --headless --path . --script res://tests/test_unite_vale.gd -- --no-save
+          godot --headless --path . --script res://tests/test_manor_renewal.gd -- --no-save
+          godot --headless --path . --script res://tests/test_juice_feel.gd -- --no-save
+          godot --headless --path . --script res://tests/test_weather.gd -- --no-save
+
+      - name: Export Web
+        working-directory: source
+        run: |
+          mkdir -p build/web
+          godot --headless --path . --export-release "Web" build/web/index.html
+          touch build/web/.nojekyll
+
+      - name: Guard Safari compatibility
+        working-directory: source
+        run: |
+          grep -q 'variant/thread_support=false' export_presets.cfg             || (echo "FAIL: preview must stay single-threaded for Safari" && exit 1)
+          grep -q 'GODOT_THREADS_ENABLED = false' build/web/index.html             || (echo "FAIL: exported preview has threads enabled" && exit 1)
+          echo "Safari guard PASS: single-threaded preview build"
+
+      - name: Publish compiled preview to main
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git clone --branch main "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" preview
+          rsync -a --delete             --exclude='.git/'             --exclude='.github/'             --exclude='README.md'             --exclude='overlay/'             source/build/web/ preview/
+          cd preview
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "Preview already current."
+          else
+            git commit -m "Publish preview build of ${SOURCE_SHA}"
+            git push origin main
+          fi
