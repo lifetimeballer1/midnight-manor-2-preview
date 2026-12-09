@@ -66,6 +66,9 @@ _Last checkpoint: 2026-12-08 (current game imported; forward brainstorm)._
   Equivalence of the snapshot optimization verified identical at 900s.
   Bot never develops outposts: develop/supply/threat-choice still need
   the human pillar run. ELAPSED=14400 is the endless-mode cap artifact.
+- **User visual check (2026-12-09): preview Pages build "looks good"**
+  after merge to main. This is a visual/acceptance note, NOT the pillar
+  test pass — the unaided scout→claim→supply→patrol run is still pending.
 - Phase 2 planning doc drafted (`docs/architecture/phase2-seam-plan.md`):
   ADR-0001..3 as retrospective records (territory authority, payload v5,
   single-threaded web) and ADR-0004..5 as Proposed plans (god-script
