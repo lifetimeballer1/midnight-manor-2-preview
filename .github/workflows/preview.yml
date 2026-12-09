@@ -1,8 +1,9 @@
 name: Midnight Manor II Preview
 
-# Manual-only since 2026-12-08: this workflow builds from a pinned old
-# source SHA and would race web.yml's deployment of the current studio
-# tree on every push to main. Run it by hand only when explicitly asked.
+# Manual-only since 2026-12-08: this workflow builds a phone-test preview
+# from a pinned source SHA. Run it by hand when a new phone build is wanted.
+# 2026-12-09: the publish step no longer rsyncs with --delete, because main
+# now holds the full source tree (it used to hold only the published build).
 on:
   workflow_dispatch:
 
@@ -12,7 +13,8 @@ permissions:
 env:
   GODOT_VERSION: 4.7.2
   GODOT_STATUS: stable
-  SOURCE_SHA: a4691983b76eff3ad3f08ffe750abc2ce1af1f5f
+  # midnight-manor-2 main at the zoning-aware quest-line fix (2026-12-09).
+  SOURCE_SHA: c913871
 
 jobs:
   verify-and-preview:
@@ -30,9 +32,10 @@ jobs:
           git checkout "$SOURCE_SHA"
           echo "Preview source: $(git rev-parse HEAD)"
 
-      - name: Apply preview overlay (now identical to main; kept for future preview-only files)
-        run: |
-          rsync -a staging/overlay/ source/
+      # 2026-12-09: the overlay step was removed. Every overlay file (loading
+      # screen, fonts, project.godot) already exists in midnight-manor-2, and
+      # its stale project.godot would overwrite the current one. Add future
+      # preview-only files with an explicit, collision-checked copy instead.
 
       - name: Download Godot headless + export templates
         run: |
@@ -131,7 +134,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           git clone --branch main "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" preview
-          rsync -a --delete             --exclude='.git/'             --exclude='.github/'             --exclude='README.md'             --exclude='overlay/'             source/build/web/ preview/
+          # Scope the replacement to the published web build: remove only the
+          # root index.* artifacts, then copy the new export over them. A
+          # --delete rsync would wipe the source tree that now lives on main.
+          rm -f preview/index.*
+          rsync -a source/build/web/ preview/
           cd preview
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
