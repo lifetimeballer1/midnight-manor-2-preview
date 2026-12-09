@@ -1070,15 +1070,29 @@ func _update_light_pool() -> void:
 			pool_glow.visible = on
 
 
-func _camera_update() -> void:
+var camera_focus := Vector3.ZERO
+var camera_zoom_follow: float = -1.0
+
+
+## `smooth` is the per-frame follow path: it eases toward the target instead of
+## snapping. Direct calls (input handlers, tests) keep their exact instant
+## behaviour, so pinned camera expectations do not change.
+func _camera_update(smooth: bool = false) -> void:
 	var bounds: Rect2i = sim.territories.current_playable_bounds()
 	target.x = clampf(target.x, MAP_ORIGIN.x + bounds.position.x * TILE, MAP_ORIGIN.x + bounds.end.x * TILE)
 	target.z = clampf(target.z, MAP_ORIGIN.z + bounds.position.y * TILE, MAP_ORIGIN.z + bounds.end.y * TILE)
 	var size: Vector2 = get_viewport().get_visible_rect().size
 	var ratio: float = size.x / maxf(size.y, 1)
-	camera.size = zoom * maxf(1, 0.95 / ratio)
-	camera.position = target + Vector3(sin(yaw) * cos(tilt), sin(tilt), cos(yaw) * cos(tilt)) * 60
-	camera.look_at(target)
+	if not smooth or camera_zoom_follow < 0.0:
+		camera_focus = target
+		camera_zoom_follow = zoom
+	else:
+		var step: float = 1.0 - exp(-maxf(get_process_delta_time(), 0.0) * 14.0)
+		camera_focus = camera_focus.lerp(target, step)
+		camera_zoom_follow = lerpf(camera_zoom_follow, zoom, step)
+	camera.size = camera_zoom_follow * maxf(1, 0.95 / ratio)
+	camera.position = camera_focus + Vector3(sin(yaw) * cos(tilt), sin(tilt), cos(yaw) * cos(tilt)) * 60
+	camera.look_at(camera_focus)
 	# Bunny-judged yaw-follow: shadows fall away from viewer, offset 35deg right.
 	# Elevation arcs with the cycle: high moon, low dramatic dawn/dusk sun.
 	sun.rotation_degrees = Vector3(sun_elev, rad_to_deg(yaw) - 35.0, 0.0)
@@ -3311,11 +3325,17 @@ func _placement_reason() -> String:
 
 func _ghost_tile(tile: Vector2i, size: int, valid: bool, tint: Color) -> void:
 	var centre := Vector2(tile) + Vector2.ONE * size * 0.5
-	var ghost: MeshInstance3D = _box(Vector3(size * TILE - 0.1, 0.14, size * TILE - 0.1), world_position(centre, 0.12), tint if valid else Color("d26c62"), ghost_layer)
+	# Warm accept / desaturated refuse, both from the dusk palette, plus a slow
+	# breathing alpha so the ghost reads as a live preview rather than a decal.
+	var colour: Color = tint if valid else Color("b98079")
+	var ghost: MeshInstance3D = _box(Vector3(size * TILE - 0.1, 0.14, size * TILE - 0.1), world_position(centre, 0.12), colour, ghost_layer)
 	var material: StandardMaterial3D = ghost.material_override
 	material.albedo_color.a = 0.65
 	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var breath := ghost.create_tween().set_loops()
+	breath.tween_property(material, "albedo_color:a", 0.45, 0.9).set_trans(Tween.TRANS_SINE)
+	breath.tween_property(material, "albedo_color:a", 0.72, 0.9).set_trans(Tween.TRANS_SINE)
 
 
 func _preview() -> void:
@@ -3351,7 +3371,7 @@ func _preview() -> void:
 			_ghost_tile(tile, 1, reason.is_empty(), Color("93d78a"))
 		return
 	var size: int = 1 if paving else int(sim.building_specs[build_type]["size"])
-	_ghost_tile(preview_tile, size, reason.is_empty(), Color("b9bcc0") if paving else Color("93d78a"))
+	_ghost_tile(preview_tile, size, reason.is_empty(), Color("b9bcc0") if paving else Color("bcd98c"))
 
 
 func _confirm_placement() -> void:
@@ -4336,7 +4356,8 @@ func _process(delta: float) -> void:
 			yaw += orbit * delta
 			tilt = clampf(tilt + elevation * delta * 0.4, 0.3, 1.25)
 			target += Vector3(cos(yaw) * pan.x + sin(yaw) * pan.y, 0, -sin(yaw) * pan.x + cos(yaw) * pan.y) * delta * 12
-			_camera_update()
+	if started:
+		_camera_update(true)
 
 
 func pick_ground(screen: Vector2) -> Vector2:
@@ -4418,10 +4439,36 @@ func _map_click(screen: Vector2) -> void:
 	if selected_unit >= 0:
 		sim.order_unit(selected_unit, point.x, point.y)
 		sim.notice = "Marching orders sent."
+		_tap_ripple(point)
 	else:
 		selected_building = -1
 		_update_marker()
 		_close_panel()
+
+
+## Soft expanding ring where the player taps open ground: one short-lived
+## additive quad, presentation only, freed by its own tween.
+func _tap_ripple(point: Vector2) -> void:
+	var quad := QuadMesh.new()
+	quad.size = Vector2(2.4, 2.4)
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	material.albedo_texture = UI.soft_disc_texture()
+	material.albedo_color = Color(1.0, 0.84, 0.48, 0.55)
+	material.disable_receive_shadows = true
+	quad.material = material
+	var ring := MeshInstance3D.new()
+	ring.mesh = quad
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.position = world_position(point, 0.08)
+	ring.scale = Vector3.ONE * 0.5
+	add_child(ring)
+	var tween := ring.create_tween().set_parallel(true)
+	tween.tween_property(ring, "scale", Vector3.ONE * 1.6, 0.45).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	tween.tween_property(material, "albedo_color:a", 0.0, 0.45).set_trans(Tween.TRANS_SINE)
+	tween.chain().tween_callback(ring.queue_free)
 
 
 func _input(event: InputEvent) -> void:
