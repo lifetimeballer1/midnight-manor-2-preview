@@ -376,6 +376,8 @@ func _save_settings() -> void:
 func _apply_power_settings() -> void:
 	Engine.max_fps = 30 if battery_saver else 0
 	sun.shadow_enabled = shadows_on
+	# Glow is the one fullscreen pass: battery saver turns it off entirely.
+	environment.glow_enabled = not battery_saver
 	device_tuned = false
 	if is_instance_valid(power_button):
 		power_button.text = "Battery saver: On" if battery_saver else "Battery saver: Off"
@@ -911,6 +913,21 @@ func _lighting() -> void:
 	environment.adjustment_enabled = true
 	environment.adjustment_saturation = 1.07
 	environment.adjustment_contrast = 1.05
+	# WS3 post stack: restrained glow (candle-lit gothic), mid mips only to
+	# keep the phone cost low, and disabled entirely by battery saver.
+	# Glow reworked in Godot 4.6 (now before tonemapping) per the engine
+	# reference; verify visually on the phone before tuning further.
+	environment.glow_enabled = not battery_saver
+	environment.glow_intensity = 0.5
+	environment.glow_strength = 1.0
+	environment.glow_bloom = 0.04
+	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	environment.glow_hdr_threshold = 1.15
+	environment.glow_hdr_scale = 2.0
+	for level in 7:
+		environment.set_glow_level(level, 0.0)
+	environment.set_glow_level(2, 1.0)
+	environment.set_glow_level(3, 0.55)
 	add_child(world)
 	sun.rotation_degrees = Vector3(-58, -35, 0)
 	sun.shadow_enabled = shadows_on
@@ -944,16 +961,18 @@ func _day_blend() -> float:
 func _apply_lighting() -> void:
 	var b: float = clampf(day_blend, 0.0, 1.0)
 	environment.background_color = Color("0c172b").lerp(Color("6fa8d8"), b)
-	environment.ambient_light_color = Color("a8a9c2").lerp(Color("f2ecd8"), b)
-	environment.ambient_light_energy = lerpf(0.4, 0.68, b)
+	# WS3 lighting: a touch less flat ambient at night, so the warm manor key
+	# and cool moon fill read instead of everything being evenly lit.
+	environment.ambient_light_color = Color("9fa8c8").lerp(Color("f2ecd8"), b)
+	environment.ambient_light_energy = lerpf(0.35, 0.68, b)
 	environment.fog_enabled = true
 	environment.fog_light_color = Color("232948").lerp(Color("b8d2e8"), b)
 	environment.fog_density = lerpf(0.0045, 0.0016, b)
 	environment.fog_sky_affect = lerpf(0.0, 1.0, b)
-	sun.light_color = Color("ffb377").lerp(Color("ffedd0"), b)
-	sun.light_energy = lerpf(0.62, 1.18, b)
+	sun.light_color = Color("ffae72").lerp(Color("ffedd0"), b)
+	sun.light_energy = lerpf(0.66, 1.18, b)
 	sun_elev = lerpf(-58.0, -48.0, b) + sin(b * PI) * 20.0
-	fill.light_energy = lerpf(0.28, 0.36, b)
+	fill.light_energy = lerpf(0.33, 0.36, b)
 	if rain_level > 0.0:
 		environment.ambient_light_energy *= 1.0 - 0.28 * rain_level
 		sun.light_energy *= 1.0 - 0.45 * rain_level
@@ -1492,7 +1511,12 @@ func _update_actors(delta: float) -> void:
 				requested = "idle"
 			var onscreen: bool = _actor_should_render(destination, render_rect)
 			model.visible = onscreen
-			model.position = destination
+			# Presentation-only offset: idle crowds spread instead of stacking,
+			# and walkers get a small gait bob. Never touches sim positions.
+			var offset := Vector3(cos(float(id) * 2.399), 0.0, sin(float(id) * 2.399)) * 0.14
+			if travel.length() > 0.05:
+				offset = Vector3(0.0, absf(sin(sim.elapsed * 10.0 + float(id))) * 0.06, 0.0)
+			model.position = destination + offset
 			if not onscreen:
 				if player != null:
 					player.speed_scale = 0.0
