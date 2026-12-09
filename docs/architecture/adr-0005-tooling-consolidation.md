@@ -1,7 +1,8 @@
 # ADR-0005: Consolidate editor tooling and constrain global time-scale writes
 
 ## Status
-Proposed — audit complete 2026-12-09; no plugin, autoload or code changes made.
+**Accepted 2026-12-09** (user-approved plugin change). Audit and evidence in
+`production/rc-evidence/export-autoloads.md`; G7 now PASS.
 
 ## Date
 2026-12-09
@@ -85,16 +86,17 @@ None (tooling/infrastructure decision; no player-facing requirement).
 - Global time writes must be bounded, restored, and visible in QA notes.
 
 ## Decision
-1. **Primary MCP: `godot_mcp` (Godot MCP Pro 1.16.0).** It is the family exposed
-   in this session and its project-info call has succeeded. Keep it enabled.
-2. **`funplay_mcp` 0.9.2 becomes opt-in only**: retain the add-on files (they
-   are vendored source), but disable the plugin in `project.godot` until a task
-   explicitly needs it, with a note that its socket/leak reports are unresolved.
-   **Requires user approval before editing `project.godot`.** Re-audit the
-   on-disk `[autoload]` list *after* the edit — the editor may rewrite
-   `project.godot` when plugins change, so a post-edit check is mandatory.
-   Symmetry note: `godot_mcp` also injects runtime autoloads; item 5 verifies
-   both, not only Funplay.
+1. **Primary MCP for tooling tasks: `godot_mcp` (Godot MCP Pro 1.16.0)** — the
+   family exposed in this session, whose project-info call has succeeded.
+   Its plugin is **disabled by default in `project.godot`** after the G7 fix;
+   re-enable it only for an explicit MCP task, then disable again before the
+   final export.
+2. **`funplay_mcp` 0.9.2 and `debug_menu` 1.3.0 are likewise disabled by
+   default** in `[editor_plugins] enabled`; add-on files are retained as
+   vendored source. Funplay's socket/leak reports remain unresolved. The
+   post-edit re-audit was performed: the clean export contains none of the
+   four injected autoload keys. Symmetry note: both MCP plugins inject
+   autoloads, so verification covered both.
 3. Keep `debug_menu`, `asset_placer`, `manor_studio`, `vfx_library` enabled —
    each has a concrete project role and no unresolved safety report.
 4. **Time-scale rule:** gameplay code must never write `Engine.time_scale`;

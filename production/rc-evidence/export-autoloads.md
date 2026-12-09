@@ -1,4 +1,20 @@
-# G7 — Export autoload inspection (2026-12-09): **FAIL**
+# G7 — Export autoload inspection (2026-12-09): **PASS after fix**
+
+## Resolution (2026-12-09, user-approved)
+`project.godot [editor_plugins] enabled` now lists only `asset_placer`,
+`manor_studio`, `vfx_library`. `debug_menu`, `funplay_mcp` and `godot_mcp`
+were removed, so a headless export cannot inject their autoloads.
+Re-ran `--headless --export-release "Web"`: `index.pck` 25,610,236 bytes.
+Packed config scan:
+- `autoload/DevGuard` 1, `autoload/VFX` 1, `autoload/EnvVFX` 1
+- `autoload/DebugMenu` 0, `autoload/MCPScreenshot` 0,
+  `autoload/MCPInputService` 0, `autoload/MCPGameInspector` 0
+
+Addon script files are still packed via `export_filter="all_resources"`,
+but no MCP/debug autoload is wired into the exported project config.
+Full 28-suite re-run after the config change: **28/28 PASS**.
+Trade-off accepted: in-editor debug/MCP tooling is disabled until explicitly
+re-enabled, and must be disabled again before a final export.
 
 ## Method
 1. Clean working tree at commit `9d8c563` (no editor session running against

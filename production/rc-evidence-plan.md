@@ -14,7 +14,7 @@ Open blockers are marked and must be closed before sign-off.
 | G4 | Real old-save v1→v5 migration on an actual player save | OPEN | `production/rc-evidence/save-migration/` | fixture suite only so far |
 | G5 | Safari/phone/browser pass (touch, fps, memory, soak) | OPEN | `production/rc-evidence/device/` | real device |
 | G6 | Frontier stress on target hardware | OPEN | `production/rc-evidence/perf/` | desktop fixture only |
-| G7 | Clean export has no MCP/debug autoloads | **FAIL (2026-12-09)** | `production/rc-evidence/export-autoloads.md` | disable 3 tooling plugins before export (needs approval) or explicit waiver |
+| G7 | Clean export has no MCP/debug autoloads | **PASS (2026-12-09)** | `production/rc-evidence/export-autoloads.md` | none — tooling plugins disabled in `project.godot`, 28/28 still green |
 | G8 | Balance/art polish + license audit | OPEN | `production/rc-evidence/polish/`, `docs/` | review needed |
 | G9 | Windows export build | BLOCKED | `production/rc-evidence/windows/` | export templates not installed |
 | G10 | Zero criticals, retained screenshots, changelog | OPEN | `production/rc-evidence/signoff/` | final sign-off |

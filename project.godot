@@ -33,7 +33,11 @@ display/window/handheld/orientation=6
 
 [editor_plugins]
 
-enabled=PackedStringArray("res://addons/asset_placer/plugin.cfg", "res://addons/debug_menu/plugin.cfg", "res://addons/funplay_mcp/plugin.cfg", "res://addons/godot_mcp/plugin.cfg", "res://addons/manor_studio/plugin.cfg", "res://addons/vfx_library/plugin.cfg")
+; 2026-12-09: debug_menu, funplay_mcp and godot_mcp are disabled so a clean
+; export cannot pack their injected runtime autoloads (ADR-0005 / G7).
+; Re-enable them in the editor only for an explicit tooling task, then
+; disable again before final export.
+enabled=PackedStringArray("res://addons/asset_placer/plugin.cfg", "res://addons/manor_studio/plugin.cfg", "res://addons/vfx_library/plugin.cfg")
 
 [rendering]
 
