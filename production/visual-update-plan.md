@@ -16,6 +16,12 @@ frame rates, and `docs/engine-reference/godot/` for version claims.
 - Nature-only scatter; haunted-outsiders tone.
 - Art remains sourced from the user's `Game Assets.blend` (read-only).
 
+## Acceptance target
+
+The user tests on their **phone** (browser web build, portrait). Phone
+Safari performance is the acceptance target for every visual effect and
+motion change; desktop/headless numbers are supporting evidence only.
+
 ## Baseline (measured before this plan)
 
 - Polish ledger records **28–29 FPS on integrated GPU at 390×844** and

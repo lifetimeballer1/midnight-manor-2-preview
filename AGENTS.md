@@ -14,6 +14,12 @@ top of the game rules below, not a replacement.
   `data/`, `tests/`, `design/`, `production/`, `docs/`.
 - `project.yaml` is the primary studio config;
   `.claude/docs/technical-preferences.md` is its legacy mirror (keep in sync).
+- **The user tests on their phone** (browser web build, portrait ~390x844).
+  Phone Safari is the primary test target: every visual, motion or
+  performance change must be phone-verifiable (touch targets >= 44px, no
+  hover-only interactions), pushed to the preview so it can be tested
+  there, and profiled against the phone budget before it is called done.
+  Desktop/headless passes are supporting evidence, never the acceptance.
 - Game-specific rules carried over from the imported game follow verbatim.
 
 # Midnight Manor 2 (game rules)
