@@ -968,19 +968,21 @@ func _day_blend() -> float:
 
 func _apply_lighting() -> void:
 	var b: float = clampf(day_blend, 0.0, 1.0)
-	environment.background_color = Color("0c172b").lerp(Color("6fa8d8"), b)
+	# Days stay overcast-dusk on purpose: muted slate sky, dimmer ambient and
+	# a denser haze, so the manor never turns into cheerful mobile daylight.
+	environment.background_color = Color("0c172b").lerp(Color("42596f"), b)
 	# WS3 lighting: a touch less flat ambient at night, so the warm manor key
 	# and cool moon fill read instead of everything being evenly lit.
-	environment.ambient_light_color = Color("9fa8c8").lerp(Color("f2ecd8"), b)
-	environment.ambient_light_energy = lerpf(0.35, 0.68, b)
+	environment.ambient_light_color = Color("9fa8c8").lerp(Color("cfd2c8"), b)
+	environment.ambient_light_energy = lerpf(0.35, 0.52, b)
 	environment.fog_enabled = true
-	environment.fog_light_color = Color("232948").lerp(Color("b8d2e8"), b)
-	environment.fog_density = lerpf(0.0045, 0.0016, b)
+	environment.fog_light_color = Color("232948").lerp(Color("8fa3b4"), b)
+	environment.fog_density = lerpf(0.0045, 0.0028, b)
 	environment.fog_sky_affect = lerpf(0.0, 1.0, b)
-	sun.light_color = Color("ffae72").lerp(Color("ffedd0"), b)
-	sun.light_energy = lerpf(0.66, 1.18, b)
+	sun.light_color = Color("ffae72").lerp(Color("f2dfc2"), b)
+	sun.light_energy = lerpf(0.66, 0.92, b)
 	sun_elev = lerpf(-58.0, -48.0, b) + sin(b * PI) * 20.0
-	fill.light_energy = lerpf(0.33, 0.36, b)
+	fill.light_energy = lerpf(0.33, 0.42, b)
 	if rain_level > 0.0:
 		environment.ambient_light_energy *= 1.0 - 0.28 * rain_level
 		sun.light_energy *= 1.0 - 0.45 * rain_level
