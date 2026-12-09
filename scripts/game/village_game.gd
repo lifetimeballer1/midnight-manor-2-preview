@@ -168,6 +168,10 @@ var cycle_offset: float = 0.0
 var alarm_pulse := ColorRect.new()
 var sun_elev: float = -58.0
 var ao_cache: Dictionary = {}
+# Shared building materials: glow/pane quads are identical per building, so
+# one instance each replaces hundreds of per-rebuild allocations.
+var shared_glow_material: StandardMaterial3D
+var shared_pane_material: StandardMaterial3D
 var ui: VillageUI
 var left_dock := PanelContainer.new()
 var left_content := VBoxContainer.new()
@@ -1174,86 +1178,150 @@ func _building_asset(b: Dictionary) -> String:
 	return model_asset("manor_hall" if b["type"] == "hall" else str(b["type"]), int(b["tier"]))
 
 
+## Incremental view rebuild (Workstream 1): a view is reused unless the
+## building's asset (type+tier), alive state, or wall-neighbour signature
+## changed, so a raid damaging one wall no longer re-instantiates the
+## whole village. Materials for glow/panes are shared.
 func _rebuild_buildings() -> void:
 	details.smoke_count = 0
-	for child in building_layer.get_children():
-		building_layer.remove_child(child)
-		child.queue_free()
-	building_views.clear()
+	var live: Dictionary = {}
+	var wall_tiles: Dictionary = {}
 	for b: Dictionary in sim.buildings:
+		if str(b["type"]) in ["wall", "stonewall", "gate"] and float(b["hp"]) > 0.0:
+			wall_tiles[Vector2i(int(b["x"]), int(b["y"]))] = true
+	for b: Dictionary in sim.buildings:
+		var id: int = int(b["id"])
+		live[id] = true
 		var key: String = _building_asset(b)
-		var root_node := Node3D.new()
-		building_layer.add_child(root_node)
-		root_node.position = world_position(sim.center(b))
-		var model: Node3D = _model(key)
-		root_node.add_child(model)
-		var dims: Array = catalog[key]["dimensions_m"] if catalog.has(key) else [2.0, 2.0, 2.0]
-		var factor: float = minf(1.6, (float(b["size"]) * TILE - 0.15) / maxf(float(dims[0]), float(dims[2])))
-		model.scale = Vector3.ONE * factor
-		var label := Label3D.new()
-		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		label.font_size = 30
-		label.pixel_size = 0.012
-		label.outline_size = 7
-		label.modulate = GOLD
-		label.position.y = float(dims[1]) * factor + 0.5
-		root_node.add_child(label)
-		var lamp: OmniLight3D
-		var glow: MeshInstance3D
-		if b["type"] in ["hall", "cottage", "barracks", "tower", "archer_tower", "gate", "storehouse", "bathhouse"]:
-			lamp = OmniLight3D.new()
-			lamp.position = Vector3(0, 1.1, float(b["size"]) * 0.65)
-			lamp.light_color = Color("ffc474")
-			lamp.light_energy = 1.15
-			lamp.omni_range = 3.6
-			lamp.visible = night
-			root_node.add_child(lamp)
-			var glow_material := StandardMaterial3D.new()
-			glow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-			glow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			glow_material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-			glow_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-			glow_material.albedo_texture = UI.soft_disc_texture()
-			glow_material.albedo_color = Color(1.0, 0.72, 0.38, 0.5)
-			glow_material.disable_receive_shadows = true
-			var glow_quad := QuadMesh.new()
-			glow_quad.size = Vector2(1.7, 1.7)
-			glow_quad.material = glow_material
-			glow = MeshInstance3D.new()
-			glow.mesh = glow_quad
-			glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-			glow.position = lamp.position
-			glow.visible = night
-			root_node.add_child(glow)
-		building_views[int(b["id"])] = {"root": root_node, "model": model, "label": label, "lamp": lamp, "glow": glow}
-		if b["type"] in ["hall", "cottage", "longhouse", "barracks", "storehouse", "schoolroom", "chapel", "forge", "armory", "workshop", "mill", "bakery", "market", "bathhouse"]:
-			var panes: Array[MeshInstance3D] = []
-			var count: int = 1 if int(b["size"]) == 1 else 2
-			for k in count:
-				var pane_material := StandardMaterial3D.new()
-				pane_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-				pane_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-				pane_material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
-				pane_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-				pane_material.albedo_texture = UI.soft_disc_texture()
-				pane_material.albedo_color = Color(1.0, 0.76, 0.42, 0.85)
-				pane_material.disable_receive_shadows = true
-				var pane_quad := QuadMesh.new()
-				pane_quad.size = Vector2(0.34, 0.34)
-				pane_quad.material = pane_material
-				var pane := MeshInstance3D.new()
-				pane.mesh = pane_quad
-				pane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-				var spread: float = 0.0 if count == 1 else (0.45 * float(b["size"]) * (1.0 if k == 0 else -1.0))
-				pane.position = Vector3(spread, 1.0 + 0.25 * float(b["size"]), float(b["size"]) * 0.65 + 0.12)
-				pane.visible = night
-				root_node.add_child(pane)
-				panes.append(pane)
-			building_views[int(b["id"])]["windows"] = panes
-		root_node.add_child(_ao_disc(float(b["size"]) * TILE + 0.9))
-		details.attach(self, b, building_views[int(b["id"])])
+		var alive: bool = float(b["hp"]) > 0.0
+		var neighbours: String = _wall_neighbour_key(b, wall_tiles)
+		var view: Dictionary = building_views.get(id, {})
+		if not view.is_empty() \
+				and str(view.get("key", "")) == key \
+				and bool(view.get("alive", true)) == alive \
+				and str(view.get("neighbours", "")) == neighbours:
+			(view["root"] as Node3D).position = world_position(sim.center(b))
+			if view.has("smoke"):
+				details.smoke_count += 1
+			continue
+		if not view.is_empty():
+			_drop_building_view(id)
+		_create_building_view(b, key, alive, neighbours)
+	for id: int in building_views.keys().duplicate():
+		if not live.has(id):
+			_drop_building_view(id)
 	view_revision = sim.revision
 	_update_marker()
+
+
+## Wall connection signature in the same order village_details.attach scans,
+## so reused wall views are only kept when their joins would be identical.
+func _wall_neighbour_key(b: Dictionary, wall_tiles: Dictionary) -> String:
+	if str(b["type"]) not in ["wall", "stonewall", "gate"] or float(b["hp"]) <= 0.0:
+		return ""
+	var parts: PackedStringArray = []
+	for other: Dictionary in sim.buildings:
+		if other["type"] not in ["wall", "stonewall", "gate"] or other["hp"] <= 0:
+			continue
+		var direction := Vector2i(int(other["x"]) - int(b["x"]), int(other["y"]) - int(b["y"]))
+		if absi(direction.x) + absi(direction.y) == 1:
+			parts.append("%d,%d" % [direction.x, direction.y])
+	parts.sort()
+	return ";".join(parts)
+
+
+func _drop_building_view(id: int) -> void:
+	var view: Dictionary = building_views.get(id, {})
+	if view.is_empty():
+		return
+	if is_instance_valid(view.get("root")):
+		(view["root"] as Node3D).queue_free()
+	building_views.erase(id)
+
+
+func _shared_glow_material() -> StandardMaterial3D:
+	if shared_glow_material == null:
+		shared_glow_material = StandardMaterial3D.new()
+		shared_glow_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		shared_glow_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		shared_glow_material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		shared_glow_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		shared_glow_material.albedo_texture = UI.soft_disc_texture()
+		shared_glow_material.albedo_color = Color(1.0, 0.72, 0.38, 0.5)
+		shared_glow_material.disable_receive_shadows = true
+	return shared_glow_material
+
+
+func _shared_pane_material() -> StandardMaterial3D:
+	if shared_pane_material == null:
+		shared_pane_material = StandardMaterial3D.new()
+		shared_pane_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		shared_pane_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		shared_pane_material.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+		shared_pane_material.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		shared_pane_material.albedo_texture = UI.soft_disc_texture()
+		shared_pane_material.albedo_color = Color(1.0, 0.76, 0.42, 0.85)
+		shared_pane_material.disable_receive_shadows = true
+	return shared_pane_material
+
+
+func _create_building_view(b: Dictionary, key: String, alive: bool, neighbours: String) -> void:
+	var id: int = int(b["id"])
+	var root_node := Node3D.new()
+	building_layer.add_child(root_node)
+	root_node.position = world_position(sim.center(b))
+	var model: Node3D = _model(key)
+	root_node.add_child(model)
+	var dims: Array = catalog[key]["dimensions_m"] if catalog.has(key) else [2.0, 2.0, 2.0]
+	var factor: float = minf(1.6, (float(b["size"]) * TILE - 0.15) / maxf(float(dims[0]), float(dims[2])))
+	model.scale = Vector3.ONE * factor
+	var label := Label3D.new()
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.font_size = 30
+	label.pixel_size = 0.012
+	label.outline_size = 7
+	label.modulate = GOLD
+	label.position.y = float(dims[1]) * factor + 0.5
+	root_node.add_child(label)
+	var lamp: OmniLight3D
+	var glow: MeshInstance3D
+	if b["type"] in ["hall", "cottage", "barracks", "tower", "archer_tower", "gate", "storehouse", "bathhouse"]:
+		lamp = OmniLight3D.new()
+		lamp.position = Vector3(0, 1.1, float(b["size"]) * 0.65)
+		lamp.light_color = Color("ffc474")
+		lamp.light_energy = 1.15
+		lamp.omni_range = 3.6
+		lamp.visible = night
+		root_node.add_child(lamp)
+		var glow_quad := QuadMesh.new()
+		glow_quad.size = Vector2(1.7, 1.7)
+		glow_quad.material = _shared_glow_material()
+		glow = MeshInstance3D.new()
+		glow.mesh = glow_quad
+		glow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		glow.position = lamp.position
+		glow.visible = night
+		root_node.add_child(glow)
+	building_views[id] = {"root": root_node, "model": model, "label": label, "lamp": lamp, "glow": glow,
+		"key": key, "alive": alive, "neighbours": neighbours}
+	if b["type"] in ["hall", "cottage", "longhouse", "barracks", "storehouse", "schoolroom", "chapel", "forge", "armory", "workshop", "mill", "bakery", "market", "bathhouse"]:
+		var panes: Array[MeshInstance3D] = []
+		var count: int = 1 if int(b["size"]) == 1 else 2
+		for k in count:
+			var pane_quad := QuadMesh.new()
+			pane_quad.size = Vector2(0.34, 0.34)
+			pane_quad.material = _shared_pane_material()
+			var pane := MeshInstance3D.new()
+			pane.mesh = pane_quad
+			pane.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			var spread: float = 0.0 if count == 1 else (0.45 * float(b["size"]) * (1.0 if k == 0 else -1.0))
+			pane.position = Vector3(spread, 1.0 + 0.25 * float(b["size"]), float(b["size"]) * 0.65 + 0.12)
+			pane.visible = night
+			root_node.add_child(pane)
+			panes.append(pane)
+		building_views[id]["windows"] = panes
+	root_node.add_child(_ao_disc(float(b["size"]) * TILE + 0.9))
+	details.attach(self, b, building_views[id])
 
 
 func _find_player(node: Node) -> AnimationPlayer:
@@ -1338,16 +1406,31 @@ func _selection_radius() -> float:
 	return _physical_to_canvas(30.0) if touch_mode else 18.0
 
 
-func _actor_should_render(at: Vector3) -> bool:
+func _actor_should_render(at: Vector3, render_rect: Rect2) -> bool:
 	var elevated := at + Vector3(0, 0.8, 0)
 	if camera.is_position_behind(elevated):
 		return false
-	var point: Vector2 = camera.unproject_position(elevated)
-	return get_viewport().get_visible_rect().grow(_physical_to_canvas(96.0)).has_point(point)
+	return render_rect.has_point(camera.unproject_position(elevated))
+
+
+## Animation names per asset, cached once per spawned actor instead of
+## querying AnimationPlayer.has_animation for every actor every tick.
+func _animation_names(player: AnimationPlayer) -> Dictionary:
+	var names: Dictionary = {}
+	if player != null:
+		for animation_name in player.get_animation_list():
+			names[str(animation_name)] = true
+	return names
+
+
+var _present_actors: Dictionary = {}
+var _actor_label_tick: bool = false
 
 
 func _update_actors(delta: float) -> void:
-	var present: Dictionary = {}
+	var present: Dictionary = _present_actors
+	present.clear()
+	var render_rect: Rect2 = get_viewport().get_visible_rect().grow(_physical_to_canvas(96.0))
 	for enemy_group in [false, true]:
 		var group: Array = sim.enemies if enemy_group else sim.units
 		for u: Dictionary in group:
@@ -1361,7 +1444,9 @@ func _update_actors(delta: float) -> void:
 				if enemy_group:
 					_tint_enemy(spawned, sim.faction_color(str(u.get("faction", "thornband"))))
 					spawned.scale = Vector3.ONE * _enemy_scale(str(u.get("role", "raider")))
-				actors[id] = {"model": spawned, "player": _find_player_cached(asset, spawned), "clip": "", "previous": Vector3.ZERO}
+				var spawned_player: AnimationPlayer = _find_player_cached(asset, spawned)
+				actors[id] = {"model": spawned, "player": spawned_player, "clip": "", "previous": Vector3.ZERO,
+					"anims": _animation_names(spawned_player)}
 				spawned.add_child(_ao_disc(1.4))
 			var record: Dictionary = actors[id]
 			var model: Node3D = record["model"]
@@ -1373,9 +1458,9 @@ func _update_actors(delta: float) -> void:
 			if requested in ["gather", "repair"]:
 				requested = "work"
 			var player: AnimationPlayer = record["player"]
-			if player != null and not player.has_animation(requested):
+			if player != null and not (record["anims"] as Dictionary).has(requested):
 				requested = "idle"
-			var onscreen: bool = _actor_should_render(destination)
+			var onscreen: bool = _actor_should_render(destination, render_rect)
 			model.visible = onscreen
 			model.position = destination
 			if not onscreen:
@@ -1404,6 +1489,12 @@ func _update_actors(delta: float) -> void:
 		if not present.has(id):
 			actors[id]["model"].queue_free()
 			actors.erase(id)
+	# Labels only change on build/hurt/collect; every other actor tick is
+	# enough (the per-frame details pass still handles bars and windows).
+	_actor_label_tick = not _actor_label_tick
+	if not _actor_label_tick:
+		_update_marker()
+		return
 	for b: Dictionary in sim.buildings:
 		var view: Dictionary = building_views.get(int(b["id"]), {})
 		if view.is_empty():
@@ -3945,18 +4036,22 @@ var supply_cart_dir: float = 1.0
 # One representative supply cart rolls between the Hall and the home border
 # toward the nearest connected outpost while the village runs. Single capped
 # node, no AI, no save footprint; hidden whenever no line is connected.
+# Workstream 1: the region/hall/probe scan runs at 4 Hz and the cart only
+# animates from the cached endpoints every frame.
+var supply_cart_refresh: float = 0.0
+var supply_cart_target: Dictionary = {}
+
+
 func _update_supply_cart(delta: float) -> void:
-	var nearest: String = ""
-	var best: float = INF
-	var home := Vector2(sim.territories.manor_origin) + Vector2(sim.territories.starter_bounds.get_center())
-	for region: String in sim.territories.regions:
-		if sim.supply_state(region) != "CONNECTED":
-			continue
-		var gap: float = home.distance_squared_to(Vector2(sim.territories.region_data(region)["world_position"]))
-		if gap < best:
-			best = gap
-			nearest = region
-	if not started or sim.paused or nearest.is_empty():
+	if not started or sim.paused:
+		if is_instance_valid(supply_cart):
+			supply_cart.hide()
+		return
+	supply_cart_refresh -= delta
+	if supply_cart_refresh <= 0.0:
+		supply_cart_refresh = 0.25
+		_refresh_supply_cart_target()
+	if supply_cart_target.is_empty():
 		if is_instance_valid(supply_cart):
 			supply_cart.hide()
 		return
@@ -3966,23 +4061,8 @@ func _update_supply_cart(delta: float) -> void:
 		_box(Vector3(0.9, 0.4, 0.6), Vector3(0, 0.45, 0), Color("8a764f"), supply_cart)
 		actor_layer.add_child(supply_cart)
 	supply_cart.show()
-	var hall: Dictionary = sim._hall()
-	if hall.is_empty():
-		supply_cart.hide()
-		return
-	var from: Vector3 = world_position(sim.center(hall), 0.25)
-	var outward := Vector2(sim.territories.region_data(nearest)["world_position"]) - home
-	if outward.length() < 0.01:
-		supply_cart.hide()
-		return
-	var bounds: Rect2i = sim.territories.current_playable_bounds()
-	var edge := Vector2(sim.center(hall))
-	for step: int in 64:
-		var probe: Vector2 = edge + outward.normalized() * 0.5
-		if not sim.territories.can_unit_enter_tile(Vector2i(floori(probe.x), floori(probe.y))):
-			break
-		edge = probe
-	var to: Vector3 = world_position(edge, 0.25)
+	var from: Vector3 = supply_cart_target["from"]
+	var to: Vector3 = supply_cart_target["to"]
 	supply_cart_t += supply_cart_dir * delta / maxf(1.0, from.distance_to(to) / 3.0)
 	if supply_cart_t >= 1.0:
 		supply_cart_t = 1.0
@@ -3994,6 +4074,36 @@ func _update_supply_cart(delta: float) -> void:
 	var face: Vector3 = (to - from) * supply_cart_dir
 	if face.length_squared() > 0.0001:
 		supply_cart.rotation.y = atan2(face.x, face.z)
+
+
+func _refresh_supply_cart_target() -> void:
+	supply_cart_target = {}
+	var nearest: String = ""
+	var best: float = INF
+	var home := Vector2(sim.territories.manor_origin) + Vector2(sim.territories.starter_bounds.get_center())
+	for region: String in sim.territories.regions:
+		if sim.supply_state(region) != "CONNECTED":
+			continue
+		var gap: float = home.distance_squared_to(Vector2(sim.territories.region_data(region)["world_position"]))
+		if gap < best:
+			best = gap
+			nearest = region
+	if nearest.is_empty():
+		return
+	var hall: Dictionary = sim._hall()
+	if hall.is_empty():
+		return
+	var from: Vector3 = world_position(sim.center(hall), 0.25)
+	var outward := Vector2(sim.territories.region_data(nearest)["world_position"]) - home
+	if outward.length() < 0.01:
+		return
+	var edge := Vector2(sim.center(hall))
+	for step: int in 64:
+		var probe: Vector2 = edge + outward.normalized() * 0.5
+		if not sim.territories.can_unit_enter_tile(Vector2i(floori(probe.x), floori(probe.y))):
+			break
+		edge = probe
+	supply_cart_target = {"from": from, "to": world_position(edge, 0.25)}
 
 
 func _consume_events() -> void:

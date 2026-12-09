@@ -105,7 +105,12 @@ _Last checkpoint: 2026-12-08 (current game imported; forward brainstorm)._
   assessments done; plan written at `production/visual-update-plan.md`
   (Workstreams 0 measure → 1 smoothness → 2 motion → 3 visual depth, each
   gated by phone-profile budgets; no shader pack, purpose-built shaders
-  only). Awaiting user scope lock before implementation.
+  only). **Scope locked by user: full sequence.** Workstreams 0–1 DONE
+  2026-12-09: benchmark harness `tests/benchmark_village.gd`, incremental
+  building view, throttled supply cart, actor-update caching; 28/28 suites
+  PASS. Numbers in `production/polish/smoothness-report-2026-12-09.md`
+  (rebuild at 149 buildings: ~110 ms → 2.4–3.5 ms unchanged).
+  Next: Workstream 2 motion/feel, then Workstream 3 visuals one at a time.
   In-editor debug/MCP tooling is off until explicitly re-enabled.
 - **Phase 2 seam extraction DONE (2026-12-09):** new collaborators
   `frontier_economy.gd`, `save_state.gd`, `village_hud.gd`; sim/game scripts
