@@ -25,7 +25,7 @@ The imported project enables six editor plugins and carries VFX helpers that wri
 | **Knowledge Risk** | MEDIUM — `VERSION.md` pins 4.7; plugin behavior was read from local addon source, not web docs |
 | **References Consulted** | `docs/engine-reference/godot/VERSION.md`, `docs/GODOT_TOOLS.md`, `project.godot`, `addons/*/plugin.cfg`, `addons/godot_mcp/plugin.gd`, `addons/vfx_library/vfx.gd`, `addons/funplay_mcp/core/funplay_core_tools.gd` |
 | **Post-Cutoff APIs Used** | None new — decision concerns existing editor plugin hooks (`add_autoload_singleton` / `remove_autoload_singleton`) |
-| **Verification Required** | Clean exported build contains no MCP autoloads; `Engine.time_scale == 1.0` during normal play; no unsupported MCP RPC retried without connection change evidence |
+| **Verification Required** | Clean exported build contains no MCP autoloads; during normal play `Engine.time_scale == 1.0` **when no freeze token is active**; non-1.0 baseline restored after a freeze; no unsupported MCP RPC retried without connection change evidence |
 
 ## ADR Dependencies
 
@@ -60,11 +60,16 @@ None (tooling/infrastructure decision; no player-facing requirement).
 - `docs/GODOT_TOOLS.md:50-52` records unresolved Funplay socket-probe errors
   and ObjectDB/resource leaks. Do not retry unsupported RPCs without evidence
   the connection changed.
-- No game script writes `Engine.time_scale`. Writes are confined to
-  `addons/vfx_library/vfx.gd` (token-based min, never speeds up above baseline,
-  resets on exit: `:32-46`, `:79-99`) and `funplay_mcp` tool handlers
-  (`funplay_core_tools.gd:1229`). VFX helpers also expose 2D `Camera2D` APIs
-  in a 3D game (`vfx.gd:53-73`) — use them only when dimensionally appropriate.
+- A repo-wide `grep -R "Engine.time_scale" scripts/` returns **no matches**: no
+  game script writes it. Writes are confined to `addons/vfx_library/vfx.gd`
+  (token-based min, never speeds up above baseline: `:32-46`, `:79-99`) and
+  `funplay_mcp` tool handlers (`funplay_core_tools.gd:1229`). The VFX freeze
+  timer uses `ignore_time_scale=true` (`vfx.gd:96`), so it expires correctly.
+  Known defect: `_cleanup_on_exit` hard-sets `1.0` (`vfx.gd:35`) rather than
+  `_time_scale_original`, so a non-1.0 baseline is lost on tree exit — add a
+  regression test before relying on it. VFX helpers also expose 2D `Camera2D`
+  APIs in a 3D game (`vfx.gd:53-73`) — use them only when dimensionally
+  appropriate.
 - `preview.yml` was made manual-only in the main merge to stop its
   pinned-old-source deploy racing the current build.
 
@@ -85,7 +90,11 @@ None (tooling/infrastructure decision; no player-facing requirement).
 2. **`funplay_mcp` 0.9.2 becomes opt-in only**: retain the add-on files (they
    are vendored source), but disable the plugin in `project.godot` until a task
    explicitly needs it, with a note that its socket/leak reports are unresolved.
-   **Requires user approval before editing `project.godot`.**
+   **Requires user approval before editing `project.godot`.** Re-audit the
+   on-disk `[autoload]` list *after* the edit — the editor may rewrite
+   `project.godot` when plugins change, so a post-edit check is mandatory.
+   Symmetry note: `godot_mcp` also injects runtime autoloads; item 5 verifies
+   both, not only Funplay.
 3. Keep `debug_menu`, `asset_placer`, `manor_studio`, `vfx_library` enabled —
    each has a concrete project role and no unresolved safety report.
 4. **Time-scale rule:** gameplay code must never write `Engine.time_scale`;
@@ -95,25 +104,32 @@ None (tooling/infrastructure decision; no player-facing requirement).
 5. Before RC sign-off, verify from a clean `--headless --export-release "Web"`
    run (and a Windows export once templates are installed) that no MCP or
    debug autoload is present; record the result in the RC evidence folder.
+   First read `godot_mcp/plugin.gd`'s `_inject_autoloads` / `_remove_autoloads`
+   implementations and diff `project.godot` before and after an editor session:
+   if the plugin saves ProjectSettings, injected entries can persist on disk.
+   The export-clean state is **expected, not yet established**.
 6. Never retry an unsupported MCP RPC without evidence the connection or
    plugin changed; check the connected editor's project path before mutating
    anything, as it may still target the official checkout.
 
-### Architecture Diagram
+### Architecture Diagram (expected — UNVERIFIED until export inspection)
 ```
 Editor session                     Exported game (clean CI export)
   godot_mcp plugin ---------->        project.godot autoloads only:
     injects MCP* autoloads            DevGuard / VFX / EnvVFX
-    (removed on plugin exit)          no MCP*, no DebugMenu
+    (removed on plugin exit)          no MCP*, no DebugMenu  <-- verify
   funplay_mcp (disabled by default)
   debug_menu / manor_studio / asset_placer / vfx_library
 ```
+Do not treat the right column as established fact: plugin-injected autoloads
+mutate live `ProjectSettings`, and an editor session could save them to disk.
 
 ### Key Interfaces
 - `project.godot [autoload]` and `[editor_plugins] enabled` are the authoritative
   build-time tooling surface.
 - `VFX.freeze_frame(duration, time_scale)` is the only sanctioned global time
-  write; `Engine.time_scale` is restored on token expiry and tree exit.
+  write; token expiry restores the original scale, but tree exit hard-sets
+  `1.0` — do not rely on a non-1.0 baseline surviving exit.
 
 ### Implementation Guidelines
 - Must not remove add-on directories; disabling a plugin is reversible.
@@ -146,6 +162,12 @@ Editor session                     Exported game (clean CI export)
 - **Positive**: one documented MCP path; clear time-scale ownership; export
   evidence becomes an explicit RC gate.
 - **Negative**: Funplay-specific editor commands require re-enabling the plugin
-  per task; the ADR stays Proposed until the user approves the `project.godot` edit.
+  per task; the ADR stays Proposed until the user approves the `project.godot`
+  edit. VFX tree-exit resets time scale to `1.0`, losing a non-1.0 baseline —
+  treat as a known defect, not a verified behavior.
+- **Validation record**: technical-director and godot-specialist reviews on
+  2026-12-09 requested the unverified-export labeling, grep-scope citation,
+  time-scale qualification, symmetry note and non-1.0 baseline caveat; all
+  incorporated.
 - **Follow-up**: add the export-autoload check and a normal-play `Engine.time_scale`
   assertion to the RC evidence plan (Phase 3).
