@@ -55,6 +55,11 @@ _Last checkpoint: 2026-12-08 (current game imported; forward brainstorm)._
   Equivalence of the snapshot optimization verified identical at 900s.
   Bot never develops outposts: develop/supply/threat-choice still need
   the human pillar run. ELAPSED=14400 is the endless-mode cap artifact.
+- Phase 2 planning doc drafted (`docs/architecture/phase2-seam-plan.md`):
+  ADR-0001..3 as retrospective records (territory authority, payload v5,
+  single-threaded web) and ADR-0004..5 as Proposed plans (god-script
+  seam extraction, tooling consolidation). No game code touched; Phase 2
+  implementation still gated on the pillar test.
 - Opt-in `campaign_probe --develop-outpost` mode added (commit f8316e0):
   spends the real develop_region command once Regional Outposts research
   unlocks (village level 7, 130 Insight) and logs supply_readout/threat.
