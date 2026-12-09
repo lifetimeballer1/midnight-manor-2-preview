@@ -12,6 +12,14 @@ var details = Details.new()
 const NAVY := Color("152334")
 const GOLD := Color("d4b275")
 const PAPER := Color("f2e7cc")
+# Role accents for villagers, applied at 35% over the model so professions
+# read at a glance without repainting the art.
+const ROLE_TINTS: Dictionary = {
+	"warrior": Color("b04a4a"), "archer": Color("6f9a5a"),
+	"farmer": Color("d9b862"), "lumberjack": Color("a67c4e"),
+	"miner": Color("7d8aa6"), "fisherman": Color("5a9a9a"),
+	"shepherd": Color("d8cfae"), "builder": Color("c98a4a"),
+}
 const TILE: float = 2.0
 const WorldView = preload("res://scripts/game/world_view_manager.gd")
 const FrontierMap = preload("res://scripts/game/frontier_map.gd")
@@ -1493,6 +1501,8 @@ func _update_actors(delta: float) -> void:
 				if enemy_group:
 					_tint_enemy(spawned, sim.faction_color(str(u.get("faction", "thornband"))))
 					spawned.scale = Vector3.ONE * _enemy_scale(str(u.get("role", "raider")))
+				elif ROLE_TINTS.has(str(u["type"])):
+					_tint_enemy(spawned, Color.WHITE.lerp(ROLE_TINTS[str(u["type"])], 0.35))
 				var spawned_player: AnimationPlayer = _find_player_cached(asset, spawned)
 				actors[id] = {"model": spawned, "player": spawned_player, "clip": "", "previous": Vector3.ZERO,
 					"anims": _animation_names(spawned_player)}
@@ -1562,7 +1572,9 @@ func _update_actors(delta: float) -> void:
 			label_text = "RUINS / REPAIR"
 		elif b["remaining"] > 0:
 			label_text = "Building / %.0fs" % ceilf(b["remaining"])
-		elif b["reserve"] >= 150 or int(b["id"]) == selected_building:
+		elif int(b["id"]) == selected_building:
+			# Production text only for the selected building: persistent labels on
+			# every producer read as clutter at phone zoom (see 2026-12-09 review).
 			var resource: String = str(sim.building_specs[b["type"]].get("production", ""))
 			label_text = ("+%d %s" % [int(b["reserve"]), resource.capitalize()]) if not resource.is_empty() and resource != "<null>" else ""
 		if str(view.get("label_text", "###")) != label_text:
