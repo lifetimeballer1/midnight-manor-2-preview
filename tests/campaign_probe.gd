@@ -34,6 +34,12 @@ extends SceneTree
 ## supply_readout and threat at the moment of development and after 120s.
 ## It closes bot coverage for steps 5-6 of the pillar protocol without
 ## pretending to be the human play-feel gate.
+## Observed 2026-12-08 (9500s opt-in run): default policy still reached
+## 46/46, but the greedy bot never developed: it spent Wood on buildings
+## and Insight on other research, so the Regional Outposts gate (village
+## level 7, 130 Insight, 120 Wood + 40 Stone, no active frontier/raid)
+## was never satisfied together. DEVELOP_SUMMARY now reports the real
+## blocking conditions rather than a stale notice from another action.
 ##
 ## Observed (2026-12-07, Godot 4.7.2 headless, seeded):
 ## - Act II at 69s, Act III at 401s, Act IV at 1330s, Act V at 1669s,
@@ -65,7 +71,8 @@ var actions: Dictionary = {}
 var develop_outpost_mode: bool = false
 var developed_region: String = ""
 var developed_at: float = -1.0
-var develop_diagnosed: bool = false
+var develop_attempts: int = 0
+var develop_reasons: Dictionary = {}
 
 
 func _initialize() -> void:
@@ -88,9 +95,17 @@ func _maybe_develop() -> void:
 		if develop_outpost_mode and not sim._affordable({"wood": 120, "stone": 40}):
 			continue
 		if not sim.develop_region(region):
-			if not develop_diagnosed:
-				develop_diagnosed = true
-				print("DEVELOP_BLOCKED region=%s t=%.0fs level=%d insight=%.0f reason=%s" % [region, sim.elapsed, sim.village_level(), sim.living.insight, sim.notice])
+			develop_attempts += 1
+			var reason: String = "frontier or raid active"
+			if sim.chronicle.region_state(region) != "secured":
+				reason = "region not secured in Chronicle"
+			elif not sim.chronicle.effect("aura:region-development"):
+				reason = "Regional Outposts not researched"
+			elif not sim._affordable({"wood": 120, "stone": 40}):
+				reason = "cannot afford 120 Wood + 40 Stone"
+			if not develop_reasons.has(reason):
+				develop_reasons[reason] = int(sim.elapsed)
+				print("DEVELOP_BLOCKED region=%s t=%.0fs level=%d insight=%.0f wood=%.0f stone=%.0f reason=%s" % [region, sim.elapsed, sim.village_level(), sim.living.insight, float(sim.resources.get("wood", 0)), float(sim.resources.get("stone", 0)), reason])
 			continue
 		developed_region = region
 		developed_at = sim.elapsed
@@ -141,6 +156,12 @@ func _run() -> void:
 			act_open[act] = sim.chronicle.act_name(act)
 			print("ACT %d OPEN at t=%.0fs / %s / resources=%s" % [act, elapsed, act_open[act], JSON.stringify(sim.resources)])
 	print("REACHED_ACT=", sim.chronicle.act, " QUESTS_DONE=", sim.completed_quests.size(), " OF=", sim.quests.size(), " ELAPSED=%.0fs" % elapsed)
+	if develop_outpost_mode:
+		print("DEVELOP_SUMMARY developed=%s attempts=%d reasons=%s aura=%s wood=%.0f stone=%.0f insight=%.0f" % [
+			developed_region, develop_attempts, JSON.stringify(develop_reasons),
+			str(sim.chronicle.effect("aura:region-development")),
+			float(sim.resources.get("wood", 0)), float(sim.resources.get("stone", 0)), sim.living.insight,
+		])
 	print("ACT_TIMES=", JSON.stringify(act_time))
 	print("ACTIONS=", JSON.stringify(actions))
 	var region_states := {}
