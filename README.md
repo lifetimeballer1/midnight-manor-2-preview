@@ -1,5 +1,9 @@
 # Midnight Manor II
 
+Local Living Frontier development is on `update/living-frontier` in the preview
+repository. The published official game below is unchanged and does not include
+these uncommitted changes.
+
 > **Play in your browser:** https://lifetimeballer1.github.io/midnight-manor-2/
 > Press **Enter Village** to begin. No install needed — the web build is deployed from `main` via GitHub Actions + Pages.
 
@@ -24,6 +28,7 @@ The web build is exported **single-threaded** on purpose: threaded Godot builds 
 
 - **Build:** pick a structure card → click/slide the ghost preview → **Confirm Build**. Cancelling never spends resources. Walls/gates stay in placement mode for repeated segments.
 - **Select:** click a building to Collect / Upgrade / Move / Repair, or assign a matching worker. Move is blocked during warnings/raids.
+- **Wall rows:** select a wall, open **More**, then **Upgrade Row**. Only the longest straight, connected row of the same wall type and level is included (horizontal wins ties). Review the highlighted walls and total cost, then confirm or cancel. The village pauses during confirmation; a blocked upgrade spends nothing. Repair ruined segments and finish construction before upgrading the row.
 - **People:** hire eight professions, select villagers to assign workplaces, train units. Cottages add beds; warm beds + food grow the population.
 - **Defense:** Horn (bottom bar) starts a real wave after a warning. Warriors/archers, towers and traps defend; walls block routes. Click a selected fighter's destination to issue orders. Fallen defenders revive; ruins can be repaired.
 - **Village Path:** eleven early quests with original objectives/rewards (one-time rewards).
@@ -119,6 +124,9 @@ Reports: `docs/export_verification.json`, `docs/godot_verification.json`, `docs/
 
 New regression suites: `test_overhaul_foundation`, `test_village_needs`,
 `test_frontier_battles`, `test_campaign_actions` (same console command format above).
+`test_wall_rows` covers same-level row boundaries, all-or-nothing costs, confirmation
+and cancellation. Its optional native `--capture-dir=<existing absolute directory>`
+captures portrait and desktop confirmation panels using an isolated, no-save fixture.
 Optional native QA captures use `--capture-dir=<existing absolute directory>` with
 the foundation/frontier suites and never load the player's village.
 
@@ -127,5 +135,96 @@ resources, balance/art polish, real Safari/phone performance and browser export
 validation remain required. Fixture tests are not proof of those outcomes.
 
 ## Roadmap
+
+### Living Frontier: Architecture Foundation
+
+Phase 1 adds a data-only territory authority, explicit mapping between original
+Manor tiles and the 52x44 strategic world, validated connected parcel geometry,
+territory-aware placement/navigation/roads/camera bounds, and payload v5 migration
+from v1-v4 without moving the original village or replaying rewards.
+
+The bounded view manager loads only requested known territories, up to three
+prototype scene roots, and releases their subtrees on switching. Remote regions
+do not automatically instantiate population. The existing home renderer remains
+in place; complete home/outpost visual streaming is still later-phase work.
+
+This foundation does not expose free claims, scouting parties,
+remote production or physical outposts. Claim and expansion tests use clearly
+isolated fixtures, not earned campaign progression or player saves.
+
+New suites: `test_territory_state` and `test_world_lifecycle`. Reuse
+`docs/LIVING_FRONTIER_PLAN.md` for subsequent phases. Safari export remains
+single-threaded; desktop checks are not device/browser certification.
+
+### Living Frontier: World Map
+
+**More > Frontier** now opens a Godot-native spatial chart. Inspecting it is
+available early; expeditions still require Act IV. Unseen markers conceal names,
+biomes, factions and rewards. Scouting reveals those details; contested, secured
+and developed regions have distinct stamps. The chart shows claimed parcels,
+home stone roads and the current expedition location without loading remote NPCs.
+
+Drag empty chart space to pan, use the wheel or 44px zoom buttons, and choose
+**Fit** to return to the overview. Select a marker to reveal its details/actions
+below; phone layouts scroll the selected action into view. Existing expedition
+preparation, patrols and research-gated development commands remain in use.
+
+For isolated native testing:
+
+```powershell
+godot --path . --script res://tests/preview_frontier_map.gd -- --map-demo
+```
+
+The demo starts paused with staged region states, Act IV and the existing regional
+development unlock. Village saves are disabled. Omit `--map-demo` for a fresh,
+unknown-world sandbox. Neither mode proves earned campaign progression, physical
+scouting travel or functioning remote outposts; those are later phases.
+
+`test_frontier_map` verifies fog, gates, selection, panning and scene isolation.
+Its native `--capture-dir=<existing absolute directory>` option checks phone and
+desktop touch-target/layout geometry and captures the chart and selected details.
+
+### Living Frontier: Scouting Parties
+
+Unseen regions now offer **Prepare Scouting Party** instead of combat dispatch.
+Parties of 1-4 (Wayfinder, Woodward, Ranger or fighter escort) cost 15 Food +
+5 Gold once, muster at a gate/border, walk out physically, then travel as
+data-only parties while the Manor keeps running. Discovery advances unseen to
+scouted (fixing the old contested-threshold objective bug), pays authored
+Insight + one occasional event reward once, and returns members to village duty.
+Recall is allowed before the return leg; provisions are never refunded. Party
+members are reserved against orders, jobs, training and battle dispatch;
+corrupt or forged party/battle states are rejected without partial mutation.
+
+```powershell
+godot --path . --script res://tests/preview_frontier_map.gd -- --scout-demo
+```
+
+The scout demo starts unpaused with Whisperwood unseen, Act IV and a hired
+Wayfinder; village saves are disabled. Neither demo mode is earned progression.
+`test_exploration` (63 checks) covers dispatch, reservations, travel pause,
+save/resume, corruption, events, recall, sealed borders and actor hide/return.
+
+### Living Frontier: Claiming and Physical Expansion
+
+Secured regions unlock adjacent 4x4 parcel claims (80 Wood + 30 Gold each,
+Act IV, alarms and away parties gate). Claims must border held land, cannot
+duplicate, persist through v5 saves and immediately authorize building, worker
+orders, trails, paving, navigation and camera bounds on both sides of the old
+rectangle, including negative coordinates. Raids spawn from the live envelope.
+`--claim-demo` stages secured Whisperwood with funds for map EXPANSION testing.
+Native claim-flow captures: `docs/previews/frontier-claim-390.png` and
+`frontier-claim-1280.png`. Regenerate them with
+`godot --path . --script res://tests/test_territory_claiming.gd -- --no-save --capture-dir=<existing absolute directory>`.
+
+### Living Frontier: Outposts, Supply and Conflict
+
+Developed regions grow a visible outpost (hut, banner, lamp; no population)
+and pay a bounded per-minute trickle through storage-capped rewards.
+Supply lines read CONNECTED / STRAINED / CUT OFF from masonry research,
+paved-road count and alarms, scaling yields; one cart rolls hall-to-border
+while a line is connected. Regional threat rises on held land, halves yields
+past 70, shows on the map and clears with patrol victories. All three persist
+in v5 without replaying across reloads.
 
 Wall-row drag placement/upgrades, more emergency roles, equipment/abilities, campaigns, bigger tech tree, remaining roster. Enemy visuals reuse warrior silhouette + faction tint. Full touch controls, perf testing on device, license audit still open.

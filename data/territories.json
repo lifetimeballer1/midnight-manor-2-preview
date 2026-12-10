@@ -1,0 +1,27 @@
+{
+  "map": "living-frontier-1",
+  "manor_origin": [16, 14],
+  "starter_bounds": [0, 0, 20, 16],
+  "parcel_size": 4,
+  "max_local_units": 512,
+  "claim_min_act": 4,
+  "claim_cost": {"wood": 80, "gold": 30},
+  "outpost_yield": {
+    "starwatch-ridge": {"gold": 4},
+    "whisperwood": {"wood": 10},
+    "ashfall-march": {"stone": 6},
+    "blackwater-mouth": {"food": 8},
+    "southreach": {"gold": 6},
+    "dawnfields": {"food": 12},
+    "pale-coast": {"gold": 10}
+  },
+  "regions": {
+    "starwatch-ridge": {"bounds": [43, 0, 9, 4], "biome": "hills"},
+    "whisperwood": {"bounds": [44, 8, 8, 8], "biome": "forest"},
+    "ashfall-march": {"bounds": [42, 24, 8, 8], "biome": "hills"},
+    "blackwater-mouth": {"bounds": [0, 36, 8, 8], "biome": "water"},
+    "southreach": {"bounds": [10, 36, 8, 8], "biome": "plains"},
+    "dawnfields": {"bounds": [28, 36, 8, 8], "biome": "plains"},
+    "pale-coast": {"bounds": [44, 36, 8, 8], "biome": "water"}
+  }
+}

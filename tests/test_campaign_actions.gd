@@ -26,6 +26,7 @@ func _run() -> void:
 	check(sim.has_method("accept_contract"), "contracts capture the real acceptance baseline")
 	if sim.has_method("accept_contract"): test_contracts()
 	test_enemy_roles()
+	test_raid_salvage()
 	var refinery = Sim.new()
 	refinery._refine({"perSec": 1.0, "in": {"wood": 2}, "out": {"plate": 1}}, 1.0)
 	check(refinery._objective_value({"kind": "gather", "resource": "plate"}) == 1.0, "banked refinery output advances authored material-gathering missions")
@@ -51,6 +52,20 @@ func test_enemy_roles() -> void:
 	sim._walk(scout, Vector2(5.5, 1.5), 1.0, true)
 	sim._walk(breaker, Vector2(5.5, 1.5), 1.0, true)
 	check(float(scout["x"]) > float(breaker["x"]), "enemy roles have distinct authored movement speeds")
+
+
+func test_raid_salvage() -> void:
+	var sim = Sim.new()
+	sim.wave = 10
+	sim.raid_stats["seconds_held"] = 50.0
+	sim.raid_active = true
+	sim._finish_raid(true)
+	check(float(sim.pending_rewards.get("plate", 0.0)) == 4.0 and float(sim.pending_rewards.get("gold", 0.0)) == 120.0, "a won raid pays gold plus plate salvage before the Smeltery exists")
+	check(float(sim.raid_stats["seconds_held"]) == 50.0, "finishing a raid neither resets nor doubles banked raid time")
+	sim.raid_active = true
+	sim.home_raid.begin(sim)
+	sim._raid_tick(2.0)
+	check(is_equal_approx(float(sim.raid_stats["seconds_held"]), 52.0), "raid time accumulates across raids toward the hold-out objective")
 
 
 func test_delivery() -> void:

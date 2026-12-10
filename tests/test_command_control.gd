@@ -53,6 +53,7 @@ func _run() -> void:
 	check(game.actors.size() == 400, "20 Hz visual sync catches up to all 400 villagers")
 	print("COMMAND_CONTROL_RENDER_400_FIRST_SYNC_MS ", first_sync_ms)
 	game.target = Vector3(200, 0, 200)
+	game.zoom = 12.0
 	game._camera_update()
 	game._update_actors(0.05)
 	var visible: int = 0

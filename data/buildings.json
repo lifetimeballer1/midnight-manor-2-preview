@@ -1345,8 +1345,7 @@
     "size": 3,
     "cost": {
       "wood": 150,
-      "gold": 120,
-      "frostwood": 60
+      "gold": 120
     },
     "buildSeconds": 8,
     "production": null,

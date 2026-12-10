@@ -82,6 +82,7 @@ func test_scene() -> void:
 	await process_frame
 	game._enter_village()
 	game.sim.chronicle.act = 4
+	game.sim.chronicle.set_region("starwatch-ridge", "scouted")
 	game._prepare_expedition("starwatch-ridge")
 	game.left_pressed = true
 	game.touches[0] = Vector2(200, 400)
